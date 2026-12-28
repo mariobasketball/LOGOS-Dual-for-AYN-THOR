@@ -1,0 +1,265 @@
+package app.logosduo;
+
+import android.app.Activity;
+import android.app.ActivityOptions;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.hardware.display.DisplayManager;
+import android.os.Bundle;
+import android.view.Display;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.Iterator;
+import java.util.Map;
+
+/**
+ * What the two screens do together: which window is where, saved tabs, and verse linking. Each screen is a
+ * process of its own with its own copy of this class; Link carries what one tells the other.
+ */
+final class Hub {
+    static final int TOP = 0, BOTTOM = 1;
+    static final String HOST = "https://app.logos.com";
+
+    /** This process's screen, while it is open. */
+    static PaneActivity pane;
+    /** The screen the user touched last. Only that one leads when the screens are linked. */
+    static int leader = TOP;
+    /** Where the user last read, such as "John 3:16". */
+    static String verse;
+
+    private Hub() {}
+
+    static int other(int which) { return 1 - which; }
+
+    static String name(int which) { return which == TOP ? "top" : "bottom"; }
+
+    // -------------------------------------------------------------- settings
+
+    /** Each process has a file of its own, because Android does not let two of them write one safely. */
+    static SharedPreferences prefs(Context c) {
+        SharedPreferences p = c.getApplicationContext().getSharedPreferences(Duo.bottom ? "duo_bottom" : "duo", Context.MODE_PRIVATE);
+        if (Duo.bottom && !p.getBoolean("own", false)) moveIn(p);
+        return p;
+    }
+
+    /** Before Beta 1.5 both screens kept their settings in one file. The bottom one takes its own along, once. */
+    private static void moveIn(SharedPreferences p) {
+        Bundle b = Link.knock("settings", null);
+        String s = b == null ? null : b.getString("settings");
+        if (s == null) return; // next time
+        SharedPreferences.Editor e = p.edit().putBoolean("own", true);
+        try {
+            JSONObject o = new JSONObject(s);
+            for (Iterator<String> i = o.keys(); i.hasNext(); ) {
+                String k = i.next();
+                Object v = o.get(k);
+                if (v instanceof Boolean) e.putBoolean(k, (Boolean) v);
+                else if (v instanceof Integer) e.putInt(k, (Integer) v);
+                else if (v instanceof String) e.putString(k, (String) v);
+            }
+        } catch (JSONException x) {
+            throw new IllegalStateException(x);
+        }
+        e.commit();
+    }
+
+    /** The settings about one screen, and those about both. */
+    static String settingsFor(Context c, int which) {
+        JSONObject o = new JSONObject();
+        try {
+            for (Map.Entry<String, ?> e : prefs(c).getAll().entrySet()) {
+                String k = e.getKey();
+                if (k.matches("(pane|width|turn|base|way)" + which + "|fixed" + which + "\\d|linked|fullFirst")) o.put(k, e.getValue());
+            }
+        } catch (JSONException x) {
+            throw new IllegalStateException(x);
+        }
+        return o.toString();
+    }
+
+    static boolean linked(Context c) { return prefs(c).getBoolean("linked", true); }
+
+    static void setLinked(Context c, boolean on) {
+        keepLinked(c, on);
+        sendLinked(on);
+    }
+
+    private static void keepLinked(Context c, boolean on) {
+        prefs(c).edit().putBoolean("linked", on).apply();
+        if (pane != null) pane.refreshBar();
+    }
+
+    private static void sendLinked(boolean on) {
+        Bundle b = Link.say("linked");
+        b.putBoolean("on", on);
+        Link.send(b);
+    }
+
+    // --------------------------------------------------------------- windows
+
+    /** Built-in second screen first (the Thor's lower one), then any other real screen. */
+    static Display secondDisplay(Context c) {
+        DisplayManager dm = c.getSystemService(DisplayManager.class);
+        Display fallback = null;
+        for (Display d : dm.getDisplays()) {
+            if (d.getDisplayId() == Display.DEFAULT_DISPLAY) continue;
+            if ((d.getFlags() & Display.FLAG_PRIVATE) != 0) continue;
+            if ((d.getFlags() & Display.FLAG_PRESENTATION) != 0) return d;
+            if (fallback == null) fallback = d;
+        }
+        return fallback;
+    }
+
+    static int displayFor(Context c, int which) {
+        if (which == TOP) return Display.DEFAULT_DISPLAY;
+        Display d = secondDisplay(c);
+        return d == null ? Display.INVALID_DISPLAY : d.getDisplayId();
+    }
+
+    static boolean open(Context c, int which) { return open(c, which, null, null); }
+
+    /** With an address, the screen also opens that in a new tab. */
+    private static boolean open(Context c, int which, String url, String title) {
+        int id = displayFor(c, which);
+        if (id == Display.INVALID_DISPLAY) return false;
+        Intent i = new Intent(c, which == TOP ? TopActivity.class : BottomActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (url != null) i.putExtra("url", url).putExtra("title", title);
+        try {
+            c.startActivity(i, ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
+            return true;
+        } catch (SecurityException e) {
+            return false;
+        }
+    }
+
+    // ------------------------------------------------------------------ tabs
+
+    /** Opens an address as a new tab on the other screen, starting that screen if it is closed. */
+    static boolean addTab(Activity from, String url, String title) {
+        if (!Link.open) return open(from, other(Duo.here()), url, title);
+        Bundle b = Link.say("tab");
+        b.putString("url", url);
+        b.putString("title", title);
+        return Link.send(b);
+    }
+
+    static JSONObject load(Context c) throws JSONException {
+        String s = prefs(c).getString("pane" + Duo.here(), null);
+        if (s != null) {
+            JSONObject o = new JSONObject(s);
+            if (o.getJSONArray("tabs").length() > 0) return o;
+        }
+        JSONObject first = Duo.here() == TOP
+                ? new JSONObject().put("url", HOST + "/").put("title", "Logos")
+                : new JSONObject().put("url", HOST + "/library?layout=one").put("title", "Library");
+        return new JSONObject().put("active", 0).put("tabs", new JSONArray().put(first));
+    }
+
+    static void save(Context c, String tabs) {
+        prefs(c).edit().putString("pane" + Duo.here(), tabs).apply();
+    }
+
+    /** Beta 1.2 changed screens to the limited view by itself. Both start in full view again, once. */
+    static void fullViewFirst(Context c) {
+        if (prefs(c).getBoolean("fullFirst", false)) return;
+        SharedPreferences.Editor e = prefs(c).edit().putBoolean("fullFirst", true);
+        if (Check.LIMITED.equals(prefs(c).getString("way" + Duo.here(), ""))) e.remove("way" + Duo.here());
+        e.apply();
+    }
+
+    /** Hands this screen's tabs over; the other screen answers with its own. */
+    static void swap(PaneActivity from) {
+        if (!Link.open) from.toast("Open Logos Duo on the " + name(other(from.which())) + " screen first");
+        else giveTabs("swap");
+    }
+
+    private static void giveTabs(String what) {
+        pane.saveTabs();
+        Bundle b = Link.say(what);
+        b.putString("tabs", prefs(pane).getString("pane" + Duo.here(), null));
+        Link.send(b);
+    }
+
+    // -------------------------------------------------------------- together
+
+    static void lead() {
+        if (leader == Duo.here()) return;
+        leader = Duo.here();
+        Link.send("lead");
+    }
+
+    /** A verse change on one screen moves the other, but only from the screen in use. */
+    static void verseChanged(PaneActivity from, String ref) {
+        if (from.which() != leader) return;
+        verse = ref;
+        Bundle b = Link.say("verse");
+        b.putString("ref", ref);
+        Link.send(b);
+    }
+
+    /** One sign-in covers every tab on both screens. */
+    static void signedIn(PaneActivity from) {
+        from.dropOthers();
+        Own.sync(true);
+    }
+
+    static void sendState() {
+        Bundle b = Link.say("state");
+        b.putBoolean("open", pane != null);
+        b.putBoolean("started", pane != null && pane.started);
+        b.putBoolean("lent", pane != null && pane.lent);
+        b.putBoolean("keyboard", pane != null && pane.keyboard);
+        b.putLong("stopped", pane == null ? 0 : pane.stopped); // counts from when the device started, so the same for both
+        Link.send(b);
+    }
+
+    /** The two processes have just met. */
+    static void introduce() {
+        sendState();
+        if (Duo.bottom) Own.sync(false);
+        else sendLinked(linked(Duo.app));
+    }
+
+    /** Something the other screen sent. */
+    static void receive(Bundle b) {
+        String what = b.getString("what", "");
+        switch (what) { // these do not need this screen to be open
+            case "state":
+                Link.open = b.getBoolean("open");
+                Link.started = b.getBoolean("started");
+                Link.lent = b.getBoolean("lent");
+                Link.keyboard = b.getBoolean("keyboard");
+                Link.stopped = b.getLong("stopped");
+                return;
+            case "linked": keepLinked(Duo.app, b.getBoolean("on")); return;
+            case "lead": leader = other(Duo.here()); return;
+            case "jar?": case "jar": case "put": Own.receive(what, b); return;
+        }
+        if (what.equals("verse")) verse = b.getString("ref");
+        PaneActivity p = pane;
+        if (p == null) return;
+        switch (what) {
+            case "verse": if (linked(p)) p.goToVerse(verse); break;
+            case "tab": p.newTab(b.getString("url"), b.getString("title")); break;
+            case "swap": giveTabs("swapped"); // and take theirs
+            case "swapped": save(p, b.getString("tabs")); p.restoreTabs(); break;
+            case "step": p.stepTab(b.getInt("by")); break;
+            case "wheel": p.wheel(b.getFloat("by")); break;
+            case "turn": p.setTurn(b.getInt("quarters")); break;
+            case "park": p.park(); break;
+            case "back": p.backToTabs(); break;
+            case "close": p.finishAndRemoveTask(); break;
+            case "type": p.typing.show(b); break;
+            case "typeStop": p.typing.hide(); break;
+            case "typed": p.typing.write(b.getString("text")); break;
+            case "enter": p.typing.pressEnter(); break;
+            case "typeEnd": p.typing.ended(true); break;
+            case "typeLeft": p.typing.ended(false); break;
+        }
+    }
+}

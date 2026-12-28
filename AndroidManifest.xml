@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="app.logosduo" android:versionCode="13" android:versionName="Beta 1.0">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- Only so the app may open itself again after an update. The user turns it on, or not. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- To list the apps that can go on the other screen. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+    <application android:name=".Duo" android:label="Logos Duo" android:icon="@drawable/icon"
+        android:theme="@style/AppTheme" android:allowBackup="false"
+        android:enableOnBackInvokedCallback="false"
+        android:hardwareAccelerated="true" android:resizeableActivity="true">
+        <!-- No usage statistics from the web viewer to Google. -->
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+        <!-- Starts one window on each screen, then goes away. -->
+        <activity android:name=".LaunchActivity" android:exported="true"
+            android:theme="@style/Launch" android:noHistory="true"
+            android:excludeFromRecents="true" android:taskAffinity="app.logosduo.launch">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".TopActivity" android:exported="false"
+            android:label="Logos Duo" android:launchMode="singleTask"
+            android:taskAffinity="app.logosduo.top" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale|touchscreen|layoutDirection|locale" />
+        <!-- Left out of recent apps so Logos Duo is one card there. The top screen brings it back. -->
+        <activity android:name=".BottomActivity" android:exported="false" android:process=":bottom"
+            android:excludeFromRecents="true" android:label="Logos Duo" android:launchMode="singleTask"
+            android:taskAffinity="app.logosduo.bottom" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale|touchscreen|layoutDirection|locale" />
+        <!-- Each screen is a process of its own; these let the two find each other. No other app can reach them. -->
+        <provider android:name=".Link$TopDoor" android:authorities="app.logosduo.top" android:exported="false" />
+        <provider android:name=".Link$BottomDoor" android:authorities="app.logosduo.bottom" android:exported="false" android:process=":bottom" />
+        <receiver android:name=".Updater$Result" android:exported="false" />
+        <receiver android:name=".Updater$Reopen" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
+        </receiver>
+    </application>
+</manifest>
