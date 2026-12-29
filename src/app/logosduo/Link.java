@@ -28,6 +28,7 @@ final class Link {
     static boolean open, started, lent, keyboard, manual;
     static long stopped;
     static int turn;
+    static boolean home = true; // it shows what it had before the arrow was tapped, see PaneActivity.Before
 
     private Link() {}
 

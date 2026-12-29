@@ -142,15 +142,15 @@ final class Hub {
         return d == null ? Display.INVALID_DISPLAY : d.getDisplayId();
     }
 
-    static boolean open(Context c, int which) { return open(c, which, null, null); }
+    static boolean open(Context c, int which) { return open(c, which, null, null, false); }
 
     /** With an address, the screen also opens that in a new tab. */
-    private static boolean open(Context c, int which, String url, String title) {
+    private static boolean open(Context c, int which, String url, String title, boolean back) {
         int id = displayFor(c, which);
         if (id == Display.INVALID_DISPLAY) return false;
         Intent i = new Intent(c, which == TOP ? TopActivity.class : BottomActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (url != null) i.putExtra("url", url).putExtra("title", title);
+        if (url != null) i.putExtra("url", url).putExtra("title", title).putExtra("back", back);
         try {
             c.startActivity(i, ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
             return true;
@@ -161,12 +161,13 @@ final class Hub {
 
     // ------------------------------------------------------------------ tabs
 
-    /** Opens an address as a new tab on the other screen, starting that screen if it is closed. */
-    static boolean addTab(Activity from, String url, String title) {
-        if (!Link.open) return open(from, other(Duo.here()), url, title);
+    /** Opens an address as a new tab on the other screen, starting that screen if it is closed. With back, it remembers what it had. */
+    static boolean addTab(Activity from, String url, String title, boolean back) {
+        if (!Link.open) return open(from, other(Duo.here()), url, title, back);
         Bundle b = Link.say("tab");
         b.putString("url", url);
         b.putString("title", title);
+        b.putBoolean("back", back);
         return Link.send(b);
     }
 
@@ -288,6 +289,7 @@ final class Hub {
         b.putBoolean("manual", pane != null && pane.manual);
         if (pane != null) b.putBoolean("auto", pane.auto());
         b.putBoolean("crossed", crossed);
+        b.putBoolean("home", pane == null || pane.home());
         b.putLong("stopped", pane == null ? 0 : pane.stopped); // counts from when the device started, so the same for both
         Link.send(b);
     }
@@ -322,6 +324,10 @@ final class Hub {
                 Link.stopped = b.getLong("stopped");
                 Link.turn = b.getInt("turn");
                 Link.manual = b.getBoolean("manual");
+                if (Link.home != b.getBoolean("home")) {
+                    Link.home = !Link.home;
+                    if (pane != null) pane.showArrow();
+                }
                 if (pane != null && Link.open) {
                     if (!Duo.bottom) pane.sameTurn();
                     else if (b.getBoolean("auto") != pane.auto()) pane.auto(b.getBoolean("auto"));
@@ -346,7 +352,8 @@ final class Hub {
         switch (what) {
             case "place": p.goToPlace(place); break;
             case "glide": if (together(p) && leader != Duo.here() && b.getString("to") != null) p.glide(b.getString("to")); break;
-            case "tab": p.newTab(b.getString("url"), b.getString("title")); break;
+            case "tab": p.takeTab(b.getString("url"), b.getString("title"), b.getBoolean("back")); break;
+            case "goBack": p.goBack(); break;
             case "swap": giveTabs("swapped"); // and take theirs
             case "swapped": save(p, b.getString("tabs")); p.restoreTabs(); p.rejoin(); break;
             case "step": p.stepTab(b.getInt("by")); break;

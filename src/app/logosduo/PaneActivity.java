@@ -217,10 +217,20 @@ abstract class PaneActivity extends Activity {
         List<String> log; // what went wrong, only while the check runs
         String fault;     // what kept Logos' book engine from starting, for the offer to say
         long filled;      // when an empty page was last replaced by the Library
+        boolean moved;    // since it was opened, so its address is of a new place
         boolean exact;    // its page says where the text on the screen begins and ends, see pages.js
     }
 
+    /** What this screen had when the arrow was tapped, here or on the other screen. Tapping it again brings that back on both. */
+    private static final class Before {
+        Tab tab, copy;    // the one that was open, and the one that the arrow opened here; either may be gone by now
+        String url, title, copyUrl;
+        int mode;         // linked, locked or neither
+    }
+
     private final List<Tab> tabs = new ArrayList<>();
+    private Before before;
+    private boolean atHome = true; // what the other screen was last told
     private int active;
     private int pageWidth; // width the page is laid out at, in CSS pixels
     private LinearLayout strip;
@@ -289,7 +299,9 @@ abstract class PaneActivity extends Activity {
         stripScroll.addView(strip);
         bar.addView(stripScroll, new LinearLayout.LayoutParams(0, -1, 1));
         bar.addView(button("+", "New tab", this::showNewTab));
-        otherButton = button("↓", "Open this on the other screen", v -> sendToOther(tabs.get(active), false));
+        otherButton = button("↓", "", v -> {
+            if (canGoBack()) bothBack(); else openOnBoth();
+        });
         bar.addView(otherButton);
         bar.addView(button("↻", "Rotate", this::showRotate));
         linkButton = button("Link off", "", v -> {
@@ -401,7 +413,16 @@ abstract class PaneActivity extends Activity {
 
     /** The other screen may have started this one to show something in it. */
     private void takeTab(Intent i) {
-        if (i.getStringExtra("url") != null) newTab(i.getStringExtra("url"), i.getStringExtra("title"));
+        if (i.getStringExtra("url") != null) takeTab(i.getStringExtra("url"), i.getStringExtra("title"), i.getBooleanExtra("back", false));
+    }
+
+    void takeTab(String url, String title, boolean back) {
+        if (back) remember();
+        newTab(url, title);
+        if (!back) return;
+        before.copy = tab();
+        before.copyUrl = url;
+        saveTabs();
     }
 
     @Override protected void onNewIntent(Intent i) {
@@ -504,6 +525,7 @@ abstract class PaneActivity extends Activity {
     void restoreTabs() {
         for (Tab t : tabs) dropWeb(t);
         tabs.clear();
+        before = null;
         try {
             JSONObject o = Hub.load(this);
             JSONArray a = o.getJSONArray("tabs");
@@ -515,6 +537,16 @@ abstract class PaneActivity extends Activity {
                 tabs.add(t);
             }
             active = Math.max(0, Math.min(o.optInt("active"), tabs.size() - 1));
+            JSONObject was = o.optJSONObject("before");
+            if (was != null) {
+                before = new Before();
+                before.tab = tabAt(was.optInt("tab", -1));
+                before.copy = tabAt(was.optInt("copy", -1));
+                before.url = was.getString("url");
+                before.title = was.optString("title", "Logos");
+                before.copyUrl = was.optString("copyUrl");
+                before.mode = was.optInt("mode");
+            }
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
@@ -528,11 +560,17 @@ abstract class PaneActivity extends Activity {
         try {
             JSONArray a = new JSONArray();
             for (Tab t : tabs) a.put(new JSONObject().put("url", t.url).put("title", t.title));
-            Hub.save(this, new JSONObject().put("active", active).put("tabs", a).toString());
+            JSONObject o = new JSONObject().put("active", active).put("tabs", a);
+            if (before != null)
+                o.put("before", new JSONObject().put("tab", tabs.indexOf(before.tab)).put("copy", tabs.indexOf(before.copy))
+                        .put("url", before.url).put("title", before.title).put("copyUrl", before.copyUrl).put("mode", before.mode));
+            Hub.save(this, o.toString());
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
     }
+
+    private Tab tabAt(int i) { return i < 0 || i >= tabs.size() ? null : tabs.get(i); }
 
     void newTab(String url, String title) {
         Tab t = new Tab();
@@ -561,6 +599,7 @@ abstract class PaneActivity extends Activity {
         if (t.web == null) {
             t.way = Hub.prefs(this).getString("way" + which(), "");
             t.web = makeWeb(t);
+            t.moved = false;
             Limited.load(this, t, () -> t.web.loadUrl(t.url));
         }
         for (Tab x : tabs) if (x.web != null) {
@@ -736,8 +775,93 @@ abstract class PaneActivity extends Activity {
         show(active);
     }
 
+    // ---------------------------------------------------- the arrow, and back
+
+    /** The arrow: this page on the other screen too. Both remember what they had. */
+    private void openOnBoth() {
+        Tab t = tab();
+        if (!Hub.addTab(this, t.url, t.title, true)) {
+            toast("No second screen found");
+            return;
+        }
+        remember();
+        Link.home = false; // it will say so itself in a moment
+        saveTabs();
+        refreshBar();
+        toast("Now on both screens. Tap ↩ to bring back what each screen had.");
+    }
+
+    private void remember() {
+        Tab t = tab();
+        before = new Before();
+        before.tab = t;
+        before.url = t.url;
+        before.title = t.title;
+        before.mode = Hub.mode(this);
+    }
+
+    /** This screen shows what it had before the arrow, or the arrow was not used. */
+    boolean home() { return before == null || tab() == before.tab && same(before.url, tab().url); }
+
+    private boolean canGoBack() { return before != null && !(home() && Link.home); }
+
+    /** The same book, wherever in it, or the same page of Logos. */
+    private static boolean same(String a, String b) { return whatIs(a).equals(whatIs(b)); }
+
+    private static String whatIs(String url) {
+        List<String> path = Uri.parse(url).getPathSegments();
+        return path.size() > 1 && path.get(0).equals("books") ? path.get(1) : isVacant(url) ? "nothing" : "/" + String.join("/", path);
+    }
+
+    private void bothBack() {
+        int mode = before.mode;
+        if (mode != Hub.mode(this)) Hub.setMode(this, mode); // first, or the lock would move the page that comes back
+        Link.send("goBack");
+        goBack();
+        toast("Each screen is back to what it had");
+    }
+
+    /** Only the arrow's own copy goes. Whatever was opened since then stays in the bar. */
+    void goBack() {
+        Before b = before;
+        before = null;
+        if (b == null) { refreshBar(); return; }
+        Tab was = tab();
+        int at = tabs.indexOf(b.tab);
+        if (at < 0 || !same(b.url, b.tab.url)) {
+            Tab t = new Tab();
+            t.url = b.url;
+            t.title = b.title;
+            at = at < 0 ? active : at;
+            tabs.add(at, t);
+        }
+        Tab back = tabs.get(at);
+        if (b.copy != back && tabs.contains(b.copy) && same(b.copyUrl, b.copy.url)) {
+            tabs.remove(b.copy);
+            dropWeb(b.copy);
+        }
+        active = tabs.indexOf(back);
+        if (back == was) { refreshBar(); saveTabs(); return; }
+        show(active);
+        follow = Hub.together(this);
+        readSoon();
+    }
+
+    /** Where the other screen is; or the way back, while the two do not show what they had before. */
+    void showArrow() {
+        if (atHome != home()) {
+            atHome = !atHome;
+            Hub.sendState();
+        }
+        boolean back = canGoBack();
+        otherButton.setText(back ? "↩\uFE0E" : new String[]{"↓", "→", "↑", "←"}[(turn + (which() == Hub.TOP ? 0 : 2)) % 4]);
+        otherButton.setTextSize(back ? 26 : 20);
+        otherButton.setTextColor(back ? ACCENT : 0xFFF4F1EA);
+        otherButton.setContentDescription(back ? "Bring back what each screen had" : "Open this on the other screen");
+    }
+
     private void sendToOther(Tab t, boolean move) {
-        if (!Hub.addTab(this, t.url, t.title)) {
+        if (!Hub.addTab(this, t.url, t.title, false)) {
             toast("No second screen found");
             return;
         }
@@ -787,7 +911,7 @@ abstract class PaneActivity extends Activity {
         linkButton.setTextColor(linked ? ACCENT : 0xFF8D98AB);
         lockButton.setText(locked ? "🔒" : "🔓");
         lockButton.setContentDescription(locked ? "Locked: both screens read as one long page" : "Unlocked");
-        otherButton.setText(new String[]{"↓", "→", "↑", "←"}[(turn + (which() == Hub.TOP ? 0 : 2)) % 4]); // where the other screen is
+        showArrow();
         final View target = on;
         if (target != null) stripScroll.post(() -> {
             int l = target.getLeft(), r = target.getRight(), sx = stripScroll.getScrollX();
@@ -804,6 +928,7 @@ abstract class PaneActivity extends Activity {
 
     private void showMenu(View anchor) {
         Choices m = new Choices(this, anchor);
+        if (canGoBack()) m.add("Open this on the other screen", this::openOnBoth); // the arrow means something else now
         m.add("Move tab to other screen", () -> sendToOther(tab(), true));
         m.add("Swap screens", () -> Hub.swap(this));
         m.add("Rotate…", () -> showRotate(anchor));
@@ -1181,7 +1306,7 @@ abstract class PaneActivity extends Activity {
                 .setMessage(android.text.Html.fromHtml("<b>1. Sign in once</b><br>Use your Logos email and password on either screen. The other screen follows. Google does not allow its sign-in button inside apps like this one.<br><br>"
                         + "<b>2. Open a book</b><br>+ opens a new tab on that screen: Library, Bible, Search and more. In the Library, tap anywhere on a book.<br><br>"
                         + "<b>3. Tabs</b><br>Every tab stays in the dark bar at the top of its screen. Tap a tab to go back to it, ✕ closes it. Swipe the bar sideways to see more tabs. Hold a tab to move it to the other screen.<br><br>"
-                        + "<b>4. The arrow: this page on the other screen too</b><br>The arrow opens this page on the other screen, in a new tab. Nothing is removed there: the page you had is still in that screen's dark bar. Tap its tab, or close the new one with ✕, to go back.<br><br>"
+                        + "<b>4. The arrow: this page on the other screen too</b><br>The arrow opens this page on the other screen, in a new tab. Nothing is removed there: the page you had is still in that screen's dark bar.<br>The arrow is now ↩ on both screens. Tap it to bring back what each screen had, even after you opened other books in the meantime. Those stay in the dark bar, and Link and the lock go back to how they were too.<br>To send another page while ↩ shows: ⋮, then Open this on the other screen.<br><br>"
                         + "<b>5. Link and lock</b><br>With both off, each screen scrolls by itself. Turning one on turns the other off.<br>Link on: both screens show the same verse and scroll together, for example in two different Bibles.<br>🔒 Locked: both screens read like one long page. The bottom screen goes on where the top one ends, and they move together, whichever one you scroll. Tap 🔒 to unlock.<br>For one book across both screens, tap the arrow first and then the lock. A line that is cut off at the end of one screen shows again on the other. Books without Bible verses in common stay separate.<br><br>"
                         + "<b>6. Turn the screens</b><br>Turn the device, and both screens turn with it. ↻ has three choices:<br>Auto Rotate: On or Off.<br>Fix rotation, if the picture is the wrong way: it matches both screens to how you hold the device. If that does not help, choose it again and put the device down on a table when it asks.<br>Manual rotate: turn both screens with ← and →, on the screen or on the D-pad.<br>While locked, the left screen comes first when sideways, otherwise the upper one.<br><br>"
                         + "<b>7. More, in ⋮</b><br>Larger and smaller text, Swap screens, and Another app on this screen.<br>Limited view shows books as plain text on that screen, Full view changes it back. If a book does not appear, the app offers that switch.<br><br>"
@@ -1349,6 +1474,7 @@ abstract class PaneActivity extends Activity {
     /** The other screen is being scrolled. When this one is behind, only the latest position counts. */
     void glide(String to) {
         gliding = to;
+        tab().moved = true;
         long now = SystemClock.uptimeMillis();
         WebView w = tab().web;
         if (w == null || now < glideBusy) return;
@@ -1373,6 +1499,7 @@ abstract class PaneActivity extends Activity {
     /** Puts this screen's book where the other one's text ends or begins. */
     void goToPlace(String place) {
         stopFollowing();
+        tab().moved = true;
         try {
             JSONObject o = new JSONObject(place);
             boolean exact = o.optBoolean("exact");
@@ -1529,7 +1656,10 @@ abstract class PaneActivity extends Activity {
 
         // Logos rewrites its address as you move, which is the cue that the verse changed.
         @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
-            if (isApp(url)) t.url = url;
+            // A line that begins with the end of the verse before goes by that one's name. Taking it over would move the
+            // book back by a verse each time its tab is opened again.
+            if (isApp(url) && (t.moved || !same(t.url, url))) t.url = url;
+            showArrow();
             Boolean on = t == tab() ? Limited.chosen() : null;
             if (on != null) keepWay(on ? Check.LIMITED : "");
             ui.removeCallbacks(saver);
@@ -1592,7 +1722,7 @@ abstract class PaneActivity extends Activity {
                     done = true;
                     Uri u = Uri.parse(url);
                     if (!"https".equals(u.getScheme()) && !"http".equals(u.getScheme())) return;
-                    if (!isApp(url) || !Hub.addTab(PaneActivity.this, url, "Logos"))
+                    if (!isApp(url) || !Hub.addTab(PaneActivity.this, url, "Logos", false))
                         newTab(url, "Logos");
                     ui.post(probe::destroy);
                 }
@@ -1630,7 +1760,7 @@ abstract class PaneActivity extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
-        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { Hub.lead(); stopFollowing(); }
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { Hub.lead(); stopFollowing(); tab().moved = true; }
         if (e.getActionMasked() == MotionEvent.ACTION_UP) typing.touched();
         return super.dispatchTouchEvent(e);
     }
@@ -1646,6 +1776,7 @@ abstract class PaneActivity extends Activity {
             case KeyEvent.KEYCODE_BUTTON_R2: pane = Hub.BOTTOM; step = 1; break;
             default:
                 Typing.key(e);
+                tab().moved = true;
                 if (e.getAction() == KeyEvent.ACTION_DOWN && code != KeyEvent.KEYCODE_BACK && !typing.showing()) Hub.lead();
                 return super.dispatchKeyEvent(e);
         }
@@ -1730,6 +1861,7 @@ abstract class PaneActivity extends Activity {
         if (w == null || w.getWidth() == 0) return;
         Hub.lead();
         stopFollowing();
+        tab().moved = true;
         long now = SystemClock.uptimeMillis();
         MotionEvent.PointerProperties p = new MotionEvent.PointerProperties();
         p.toolType = MotionEvent.TOOL_TYPE_MOUSE;

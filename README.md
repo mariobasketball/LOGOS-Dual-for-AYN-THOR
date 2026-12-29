@@ -1,6 +1,6 @@
 # Logos Duo
 
-**[Download the app](https://github.com/mariobasketball/LOGOS-Dual-for-AYN-THOR/raw/main/LogosDuo-Beta-1.0.4.apk)** (Android, a small `.apk` file).
+**[Download the app](https://github.com/mariobasketball/LOGOS-Dual-for-AYN-THOR/raw/main/LogosDuo-Beta-1.0.5.apk)** (Android, a small `.apk` file).
 Then see [Install](#install-on-the-thor), [Use](#use) or [What's in this project](#whats-in-this-project).
 
 This is a simple app made specifically for LOGOS Bible Software users with AYN THOR or similar devices.
@@ -33,7 +33,9 @@ The same steps are in the app: **⋮ > Controls and help**.
 3. **Tabs.** Every tab stays in the dark bar at the top of its screen. Tap a tab to go back to it; **✕** closes it. Swipe the bar sideways to see
    more tabs. Hold a tab to move it to the other screen. Tabs, books and places are remembered when you close the app.
 4. **The arrow** (↓ or ↑, or sideways → or ←) opens this page on the other screen, in a new tab. Nothing is removed there: the page you had is still in
-   that screen's dark bar. Tap its tab, or close the new one with ✕, to go back.
+   that screen's dark bar. The arrow is now **↩** on both screens. Tap it to bring back what each screen had, even after you opened other books in the
+   meantime. Those stay in the dark bar, and Link and the lock go back to how they were too. To send another page while ↩ shows: **⋮**, then
+   **Open this on the other screen**.
 5. **Link and lock.** Two buttons for two ways of reading. With both off, which is how the app starts, each screen scrolls by itself. Turning one
    on turns the other off.
    - **Link on:** both screens show the same verse and scroll together, for example in two different Bibles.
@@ -94,7 +96,7 @@ To use the app you only need the `.apk` file. Everything else is the source code
 
 | File or folder | What it is |
 |---|---|
-| `LogosDuo-Beta-1.0.4.apk` | The app |
+| `LogosDuo-Beta-1.0.5.apk` | The app |
 | `AndroidManifest.xml` | Its name, version and permissions |
 | `src/app/logosduo` | The code, see below |
 | `res/raw/pages.js` | Runs in each book's page: keeps the two screens together, exact to the line |
