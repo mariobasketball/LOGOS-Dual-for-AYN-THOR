@@ -9,6 +9,7 @@ import android.hardware.display.DisplayManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Display;
 
 import org.json.JSONArray;
@@ -30,6 +31,7 @@ final class Hub {
     static PaneActivity pane;
     /** The screen the user touched last. Only that one leads when the screens are linked. */
     static int leader = TOP;
+    private static long led; // when that was, for two thumbs at the same moment
     /** Where the user last read, such as "John 3:16". */
     static String verse;
     /** While locked: where the first screen's text ends and the second one's begins, as pages.js reports it. While linked: the verse. */
@@ -232,7 +234,10 @@ final class Hub {
     static void lead() {
         if (leader == Duo.here()) return;
         leader = Duo.here();
-        Link.send("lead");
+        led = SystemClock.uptimeMillis();
+        Bundle b = Link.say("lead");
+        b.putLong("at", led);
+        Link.send(b);
     }
 
     /** The border between the screens has moved, or the verse for both has changed. The other one follows, but only the screen in use. */
@@ -244,9 +249,9 @@ final class Hub {
         Link.send(b);
     }
 
-    /** The screen in use is moving, and the other one moves along. Two numbers, see pages.js. */
+    /** The screen in use is moving, and the other one moves along. A list of numbers and names, see pages.js. */
     static void glide(String to) {
-        if (!to.matches("\\d{1,10},-?[\\d.]{1,20}")) return;
+        try { to = new JSONArray(to).toString(); } catch (JSONException x) { return; }
         Bundle b = Link.say("glide");
         b.putString("to", to);
         Link.send(b);
@@ -328,7 +333,10 @@ final class Hub {
                 arrange();
                 return;
             case "mode": keepMode(Duo.app, b.getInt("mode")); return;
-            case "lead": leader = other(Duo.here()); return;
+            case "lead":
+                if (leader == Duo.here() && (led > b.getLong("at") || (led == b.getLong("at") && Duo.bottom))) return; // touched later
+                leader = other(Duo.here());
+                return;
             case "jar?": case "jar": case "put": Own.receive(what, b); return;
         }
         if (what.equals("verse")) { verse = b.getString("ref"); return; }
@@ -337,7 +345,7 @@ final class Hub {
         if (p == null) return;
         switch (what) {
             case "place": p.goToPlace(place); break;
-            case "glide": if (locked(p) && b.getString("to") != null) p.glide(b.getString("to")); break;
+            case "glide": if (together(p) && leader != Duo.here() && b.getString("to") != null) p.glide(b.getString("to")); break;
             case "tab": p.newTab(b.getString("url"), b.getString("title")); break;
             case "swap": giveTabs("swapped"); // and take theirs
             case "swapped": save(p, b.getString("tabs")); p.restoreTabs(); p.rejoin(); break;

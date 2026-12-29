@@ -9,7 +9,9 @@ import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Point;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -224,6 +226,8 @@ abstract class PaneActivity extends Activity {
     private LinearLayout strip;
     private HorizontalScrollView stripScroll;
     private TextView linkButton, lockButton, otherButton, errorView;
+    private LinearLayout bar;
+    private View aimed;        // the button that this touch is meant for
     private FrameLayout stage;
     private ProgressBar progress;
     private Turner turner;
@@ -270,11 +274,13 @@ abstract class PaneActivity extends Activity {
         Link.connect();
         pageWidth = Hub.prefs(this).getInt("width" + which(), which() == Hub.TOP ? 860 : 520);
 
-        LinearLayout root = new LinearLayout(this);
+        bar = new LinearLayout(this);
+        LinearLayout root = new LinearLayout(this) {
+            @Override public boolean dispatchTouchEvent(MotionEvent e) { return super.dispatchTouchEvent(aim(e)); }
+        };
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BAR);
 
-        LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         strip = new LinearLayout(this);
         strip.setGravity(Gravity.CENTER_VERTICAL);
@@ -302,7 +308,7 @@ abstract class PaneActivity extends Activity {
         lockButton.setTextSize(19);
         bar.addView(lockButton);
         bar.addView(button("⋮", "Menu", this::showMenu));
-        root.addView(bar, new LinearLayout.LayoutParams(-1, dp(40)));
+        root.addView(bar, new LinearLayout.LayoutParams(-1, dp(44)));
 
         stage = new FrameLayout(this);
         stage.setBackgroundColor(Color.WHITE);
@@ -1176,7 +1182,7 @@ abstract class PaneActivity extends Activity {
                         + "<b>2. Open a book</b><br>+ opens a new tab on that screen: Library, Bible, Search and more. In the Library, tap anywhere on a book.<br><br>"
                         + "<b>3. Tabs</b><br>Every tab stays in the dark bar at the top of its screen. Tap a tab to go back to it, ✕ closes it. Swipe the bar sideways to see more tabs. Hold a tab to move it to the other screen.<br><br>"
                         + "<b>4. The arrow: this page on the other screen too</b><br>The arrow opens this page on the other screen, in a new tab. Nothing is removed there: the page you had is still in that screen's dark bar. Tap its tab, or close the new one with ✕, to go back.<br><br>"
-                        + "<b>5. Link and lock</b><br>With both off, each screen scrolls by itself. Turning one on turns the other off.<br>Link on: both screens show the same verse, for example in two different Bibles.<br>🔒 Locked: both screens read like one long page. The bottom screen goes on where the top one ends, and they move together, whichever one you scroll. Tap 🔒 to unlock.<br>For one book across both screens, tap the arrow first and then the lock. A line that is cut off at the end of one screen shows again on the other. Books without Bible verses in common stay separate.<br><br>"
+                        + "<b>5. Link and lock</b><br>With both off, each screen scrolls by itself. Turning one on turns the other off.<br>Link on: both screens show the same verse and scroll together, for example in two different Bibles.<br>🔒 Locked: both screens read like one long page. The bottom screen goes on where the top one ends, and they move together, whichever one you scroll. Tap 🔒 to unlock.<br>For one book across both screens, tap the arrow first and then the lock. A line that is cut off at the end of one screen shows again on the other. Books without Bible verses in common stay separate.<br><br>"
                         + "<b>6. Turn the screens</b><br>Turn the device, and both screens turn with it. ↻ has three choices:<br>Auto Rotate: On or Off.<br>Fix rotation, if the picture is the wrong way: it matches both screens to how you hold the device. If that does not help, choose it again and put the device down on a table when it asks.<br>Manual rotate: turn both screens with ← and →, on the screen or on the D-pad.<br>While locked, the left screen comes first when sideways, otherwise the upper one.<br><br>"
                         + "<b>7. More, in ⋮</b><br>Larger and smaller text, Swap screens, and Another app on this screen.<br>Limited view shows books as plain text on that screen, Full view changes it back. If a book does not appear, the app offers that switch.<br><br>"
                         + "<b>8. Typing</b><br>If no keyboard comes up for a text box, the other screen shows a line to type in. ⋮, Type here from the other screen, opens it too.<br><br>"
@@ -1305,7 +1311,7 @@ abstract class PaneActivity extends Activity {
                 return;
             }
             if (v.equals("\"\"") && Hub.verse != null) { goToPlace(Hub.placeOf(Hub.verse)); return; }
-            // While linked, the page answers "no" and the verse in the box is all that counts.
+            // Where Logos shows no book of its own kind, the page answers "no" and the verse in the box is all that counts.
             w.evaluateJavascript("window.__duoPages?__duoPages.tell():'no'", told -> {
                 if (mine != chase || "\"ok\"".equals(told)) return; // the page will say where it is
                 if ("\"wait\"".equals(told) && looks > 1)
@@ -1320,7 +1326,7 @@ abstract class PaneActivity extends Activity {
     private void heard(Tab t, String message) {
         if (t != tab()) return;
         if (message.startsWith("~")) { // for every picture while the book moves
-            if (Hub.leader == which() && Hub.locked(this) && !following) Hub.glide(message.substring(1));
+            if (Hub.leader == which() && Hub.together(this) && !following) Hub.glide(message.substring(1));
             return;
         }
         try {
@@ -1336,7 +1342,7 @@ abstract class PaneActivity extends Activity {
                 if (keyboard) return; // until it is gone
                 if (leads) { if (Hub.locked(this)) lineUp(1); }
                 else if (Hub.place != null) goToPlace(Hub.place);
-            } else if (!following && Hub.locked(this)) Hub.placeChanged(this, o.toString());
+            } else if (!following) Hub.placeChanged(this, o.toString());
         } catch (JSONException x) { /* not from pages.js after all */ }
     }
 
@@ -1447,7 +1453,7 @@ abstract class PaneActivity extends Activity {
                         else if (Hub.verse != null) goToPlace(Hub.placeOf(Hub.verse));
                     } else if (r.startsWith("moved|") && !following) { // else it arrived; that is not the user moving
                         Hub.verseChanged(PaneActivity.this, r.substring(6));
-                        if (Hub.linked(PaneActivity.this) || (Hub.locked(PaneActivity.this) && !tab().exact)) Hub.placeChanged(PaneActivity.this, Hub.placeOf(r.substring(6)));
+                        if (Hub.together(PaneActivity.this) && !tab().exact) Hub.placeChanged(PaneActivity.this, Hub.placeOf(r.substring(6)));
                     }
                 } catch (JSONException ignored) { /* page was mid-load */ }
             });
@@ -1604,6 +1610,25 @@ abstract class PaneActivity extends Activity {
 
     // -------------------------------------------------------------- controls
 
+    /**
+     * The bar is thin and a thumb is not: a touch that comes down a little below a button is meant for it, and one that
+     * slides off a little still is. Without this the page under the bar gets the touch, and the button seems dead.
+     */
+    private MotionEvent aim(MotionEvent e) {
+        float x = e.getX(), y = e.getY();
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            aimed = null;
+            for (int i = 1; i < bar.getChildCount() && y < bar.getHeight() + dp(14); i++) { // the first one holds the tabs
+                View v = bar.getChildAt(i);
+                if (v.getVisibility() == View.VISIBLE && x >= v.getLeft() && x < v.getRight()) aimed = v;
+            }
+        }
+        if (aimed == null || y > bar.getHeight() + dp(36) || x < aimed.getLeft() - dp(24) || x > aimed.getRight() + dp(24)) return e;
+        MotionEvent to = MotionEvent.obtain(e);
+        to.setLocation(Math.max(aimed.getLeft() + 1, Math.min(aimed.getRight() - 2, x)), Math.max(1, Math.min(bar.getHeight() - 2, y)));
+        return to;
+    }
+
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { Hub.lead(); stopFollowing(); }
         if (e.getActionMasked() == MotionEvent.ACTION_UP) typing.touched();
@@ -1735,14 +1760,22 @@ abstract class PaneActivity extends Activity {
     private TextView button(String text, String description, View.OnClickListener l) {
         TextView v = label(text, 0xFFF4F1EA);
         v.setTextSize(text.length() == 1 ? 20 : 13);
-        v.setMinWidth(dp(44));
+        v.setMinWidth(dp(48));
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66FFFFFF), null, new ColorDrawable(Color.WHITE))); // lights up when pressed
         v.setContentDescription(description);
         v.setOnClickListener(l);
         v.setLayoutParams(new LinearLayout.LayoutParams(-2, ViewGroup.LayoutParams.MATCH_PARENT));
         return v;
     }
 
-    void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+    /** Takes the place of the one before. Android would show them one after the other, and the last one much too late. */
+    void toast(String s) {
+        if (toast != null) toast.cancel();
+        toast = Toast.makeText(this, s, Toast.LENGTH_LONG);
+        toast.show();
+    }
+
+    private static Toast toast;
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 }

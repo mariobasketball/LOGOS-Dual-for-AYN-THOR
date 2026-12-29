@@ -1,6 +1,6 @@
 # Logos Duo
 
-**[Download the app](https://github.com/mariobasketball/LOGOS-Dual-for-AYN-THOR/raw/main/LogosDuo-Beta-1.0.3.apk)** (Android, a small `.apk` file).
+**[Download the app](https://github.com/mariobasketball/LOGOS-Dual-for-AYN-THOR/raw/main/LogosDuo-Beta-1.0.4.apk)** (Android, a small `.apk` file).
 Then see [Install](#install-on-the-thor), [Use](#use) or [What's in this project](#whats-in-this-project).
 
 This is a simple app made specifically for LOGOS Bible Software users with AYN THOR or similar devices.
@@ -36,7 +36,7 @@ The same steps are in the app: **⋮ > Controls and help**.
    that screen's dark bar. Tap its tab, or close the new one with ✕, to go back.
 5. **Link and lock.** Two buttons for two ways of reading. With both off, which is how the app starts, each screen scrolls by itself. Turning one
    on turns the other off.
-   - **Link on:** both screens show the same verse, for example in two different Bibles.
+   - **Link on:** both screens show the same verse and scroll together, for example in two different Bibles.
    - 🔒 **Locked:** both screens read like one long page. The bottom screen goes on where the top one ends, and they move together, whichever one you
      scroll. For one book across both screens, tap the arrow first and then the lock. 🔓 means unlocked.
    - While locked, a line that is cut off at the end of one screen shows again on the other, and two different Bibles go by verse. Books without Bible
@@ -94,7 +94,7 @@ To use the app you only need the `.apk` file. Everything else is the source code
 
 | File or folder | What it is |
 |---|---|
-| `LogosDuo-Beta-1.0.3.apk` | The app |
+| `LogosDuo-Beta-1.0.4.apk` | The app |
 | `AndroidManifest.xml` | Its name, version and permissions |
 | `src/app/logosduo` | The code, see below |
 | `res/raw/pages.js` | Runs in each book's page: keeps the two screens together, exact to the line |
