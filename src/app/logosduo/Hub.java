@@ -90,18 +90,22 @@ final class Hub {
         return o.toString();
     }
 
-    /** The two ways to read on both screens together. Linked: the same verse on both. Locked: one long page. Never both at once. */
-    static final int APART = 0, LINKED = 1, LOCKED = 2;
+    /**
+     * Two switches, each with a job of its own. Linked: a verse that the user goes to on one screen opens on both. Locked:
+     * both screens scroll together; as one long page, or linked with two different books by verse. Unlocked, each always
+     * scrolls by itself.
+     */
+    static final int LINKED = 1, LOCKED = 2;
 
     static int mode(Context c) {
-        return prefs(c).getBoolean("locked", false) ? LOCKED : prefs(c).getBoolean("linked", false) ? LINKED : APART;
+        return (prefs(c).getBoolean("linked", false) ? LINKED : 0) + (prefs(c).getBoolean("locked", false) ? LOCKED : 0);
     }
 
-    static boolean linked(Context c) { return mode(c) == LINKED; }
+    static boolean linked(Context c) { return (mode(c) & LINKED) != 0; }
 
-    static boolean locked(Context c) { return mode(c) == LOCKED; }
+    static boolean locked(Context c) { return (mode(c) & LOCKED) != 0; }
 
-    static boolean together(Context c) { return mode(c) != APART; }
+    static boolean together(Context c) { return mode(c) != 0; }
 
     static void setMode(Context c, int mode) {
         keepMode(c, mode);
@@ -110,7 +114,7 @@ final class Hub {
 
     private static void keepMode(Context c, int mode) {
         if (mode != mode(c)) place = null; // it means something else now
-        prefs(c).edit().putBoolean("linked", mode == LINKED).putBoolean("locked", mode == LOCKED).apply();
+        prefs(c).edit().putBoolean("linked", (mode & LINKED) != 0).putBoolean("locked", (mode & LOCKED) != 0).apply();
         if (pane != null) { pane.refreshBar(); pane.pair(); }
         arrange();
     }
@@ -241,12 +245,19 @@ final class Hub {
         Link.send(b);
     }
 
-    /** The border between the screens has moved, or the verse for both has changed. The other one follows, but only the screen in use. */
-    static void placeChanged(PaneActivity from, String to) {
+    /** This screen's book is another one now, so its place comes from the other screen, which leads from here on. */
+    static void askForPlace() {
+        leader = other(Duo.here());
+        Link.send("line");
+    }
+
+    /** The border between the screens has moved, or the verse for both has changed. The other one may follow, but only the screen in use. */
+    static void placeChanged(PaneActivity from, String to, boolean follow) {
         if (from.which() != leader) return;
         place = to;
         Bundle b = Link.say("place");
         b.putString("place", to);
+        b.putBoolean("follow", follow);
         Link.send(b);
     }
 
@@ -290,6 +301,7 @@ final class Hub {
         if (pane != null) b.putBoolean("auto", pane.auto());
         b.putBoolean("crossed", crossed);
         b.putBoolean("home", pane == null || pane.home());
+        b.putString("book", pane == null ? "" : pane.book());
         b.putLong("stopped", pane == null ? 0 : pane.stopped); // counts from when the device started, so the same for both
         Link.send(b);
     }
@@ -328,6 +340,10 @@ final class Hub {
                     Link.home = !Link.home;
                     if (pane != null) pane.showArrow();
                 }
+                if (!Link.book.equals(b.getString("book", ""))) {
+                    Link.book = b.getString("book", "");
+                    if (pane != null) pane.booksChanged(false);
+                }
                 if (pane != null && Link.open) {
                     if (!Duo.bottom) pane.sameTurn();
                     else if (b.getBoolean("auto") != pane.auto()) pane.auto(b.getBoolean("auto"));
@@ -350,8 +366,9 @@ final class Hub {
         PaneActivity p = pane;
         if (p == null) return;
         switch (what) {
-            case "place": p.goToPlace(place); break;
-            case "glide": if (together(p) && leader != Duo.here() && b.getString("to") != null) p.glide(b.getString("to")); break;
+            case "place": if (b.getBoolean("follow")) p.goToPlace(place); break;
+            case "line": leader = Duo.here(); led = SystemClock.uptimeMillis(); p.lineUp(4); break;
+            case "glide": if (locked(p) && leader != Duo.here() && b.getString("to") != null) p.glide(b.getString("to")); break;
             case "tab": p.takeTab(b.getString("url"), b.getString("title"), b.getBoolean("back")); break;
             case "goBack": p.goBack(); break;
             case "swap": giveTabs("swapped"); // and take theirs

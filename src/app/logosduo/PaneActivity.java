@@ -43,6 +43,7 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -96,8 +97,8 @@ abstract class PaneActivity extends Activity {
             + "['pointerdown','keydown','wheel'].forEach(function(k){window.addEventListener(k,note,{capture:true,passive:true})})})();";
 
     /**
-     * Reports what happened since the last call as "kind|verse". "moved": an open book went to that
-     * verse. "blank": a book was just opened with no verse yet. "loaded": a book that was still
+     * Reports what happened since the last call as "kind|verse". "moved": an open book was scrolled to that
+     * verse. "went": it was sent there. "blank": a book was just opened with no verse yet. "loaded": a book that was still
      * opening has now reached its first verse. "wait": still opening, ask again. "": nothing to act on, which includes
      * a book opened at a verse of its own (from a link, say), so that it stays where it was sent.
      * Logos empties the box for a moment on the way to another verse, so a book keeps the last verse it had.
@@ -106,7 +107,7 @@ abstract class PaneActivity extends Activity {
             "(function(){var q='input[data-amplitude-id=\"resource-navigation-input\"]',o=window.__duo||{},h=window.__duoHand||{},n={},r='',"
             + "seen=0,empty=0,key=" + BOOK_KEY + ";document.querySelectorAll(q).forEach(function(i){if(!i.offsetParent)return;"
             + "var k=key(i),v=i.value,had=o[k]||'',hand=h[k];seen++;if(!v)empty++;else delete h[k];n[k]=v||had;if(r)return;"
-            + "if(v&&v!==had&&(had||hand))r='moved|'+v;"
+            + "if(v&&v!==had&&(had||hand))r=(window.__duoPages&&__duoPages.meant?'went|':'moved|')+v;"
             + "else if(!(k in o)){if(!v&&location.pathname.indexOf('/references/')<0)r='blank|';}"
             + "else if(v&&v!==had)r='loaded|'+v;"
             + "});for(var k in h)if(!(k in n))delete h[k];window.__duo=n;"
@@ -231,11 +232,14 @@ abstract class PaneActivity extends Activity {
     private final List<Tab> tabs = new ArrayList<>();
     private Before before;
     private boolean atHome = true; // what the other screen was last told
+    private String toldBook = "";
+    private boolean byVerse;       // the screens show the same verse, not one long page
     private int active;
     private int pageWidth; // width the page is laid out at, in CSS pixels
     private LinearLayout strip;
     private HorizontalScrollView stripScroll;
-    private TextView linkButton, lockButton, otherButton, errorView;
+    private TextView lockButton, otherButton, errorView;
+    private ImageView linkButton;
     private LinearLayout bar;
     private View aimed;        // the button that this touch is meant for
     private FrameLayout stage;
@@ -304,18 +308,21 @@ abstract class PaneActivity extends Activity {
         });
         bar.addView(otherButton);
         bar.addView(button("↻", "Rotate", this::showRotate));
-        linkButton = button("Link off", "", v -> {
-            boolean on = !Hub.linked(this);
-            readTogether(on ? Hub.LINKED : Hub.APART);
-            toast(on ? "Link on: both screens show the same verse" : "Link off: each screen scrolls by itself");
+        linkButton = new ImageView(this);
+        linkButton.setScaleType(ImageView.ScaleType.CENTER);
+        linkButton.setBackground(ripple());
+        linkButton.setOnClickListener(v -> {
+            Hub.setMode(this, Hub.mode(this) ^ Hub.LINKED);
+            boolean on = Hub.linked(this), locked = Hub.locked(this);
+            if (on || locked) lineUp(4);
+            toast(locked ? lockedHow() : on ? "Link on: a verse you go to opens on both screens" : "Link off: each screen keeps its own place");
         });
-        linkButton.setPadding(dp(8), 0, dp(8), 0);
-        bar.addView(linkButton);
+        bar.addView(linkButton, new LinearLayout.LayoutParams(dp(48), -1));
         lockButton = button("🔓", "", v -> {
-            boolean on = !Hub.locked(this);
-            readTogether(on ? Hub.LOCKED : Hub.APART);
-            toast(on ? "Locked: the " + (turn % 2 == 0 ? "lower" : "right") + " screen continues where the other one ends"
-                    : "Unlocked: each screen scrolls by itself");
+            Hub.setMode(this, Hub.mode(this) ^ Hub.LOCKED);
+            boolean on = Hub.locked(this);
+            if (on) lineUp(4); // unlocking moves nothing
+            toast(on ? lockedHow() : "Unlocked: each screen scrolls by itself");
         });
         lockButton.setTextSize(19);
         bar.addView(lockButton);
@@ -554,7 +561,7 @@ abstract class PaneActivity extends Activity {
     }
 
     /** These pages were on the other screen until now. */
-    void rejoin() { follow = Hub.together(this); }
+    void rejoin() { follow = Hub.locked(this); }
 
     void saveTabs() {
         try {
@@ -614,6 +621,7 @@ abstract class PaneActivity extends Activity {
             errorView.bringToFront();
         }
         showProgress();
+        showArrow(); // first, because it notices when another book changes what the pair is
         pair();
         trimTabs();
         refreshBar();
@@ -630,8 +638,8 @@ abstract class PaneActivity extends Activity {
 
     private void switchTo(int i) {
         if (i == active) return;
-        show(i);
         follow = true;
+        show(i);
         readSoon();
     }
 
@@ -771,6 +779,7 @@ abstract class PaneActivity extends Activity {
         Tab t = tab();
         if (t.web == null) return;
         t.failed = null;
+        t.moved = false;
         Limited.load(this, t, () -> t.web.reload());
         show(active);
     }
@@ -842,17 +851,20 @@ abstract class PaneActivity extends Activity {
         }
         active = tabs.indexOf(back);
         if (back == was) { refreshBar(); saveTabs(); return; }
+        follow = Hub.locked(this);
         show(active);
-        follow = Hub.together(this);
         readSoon();
     }
 
     /** Where the other screen is; or the way back, while the two do not show what they had before. */
     void showArrow() {
-        if (atHome != home()) {
-            atHome = !atHome;
+        boolean another = !toldBook.equals(book());
+        if (another || atHome != home()) {
+            toldBook = book();
+            atHome = home();
             Hub.sendState();
         }
+        if (another) booksChanged(true);
         boolean back = canGoBack();
         otherButton.setText(back ? "↩\uFE0E" : new String[]{"↓", "→", "↑", "←"}[(turn + (which() == Hub.TOP ? 0 : 2)) % 4]);
         otherButton.setTextSize(back ? 26 : 20);
@@ -906,11 +918,10 @@ abstract class PaneActivity extends Activity {
             if (sel) on = chip;
         }
         boolean linked = Hub.linked(this), locked = Hub.locked(this);
-        linkButton.setText(linked ? "Link on" : "Link off");
-        linkButton.setContentDescription(linked ? "Link on: both screens show the same verse" : "Link off");
-        linkButton.setTextColor(linked ? ACCENT : 0xFF8D98AB);
+        linkButton.setImageResource(getResources().getIdentifier(linked ? "link_on" : "link_off", "drawable", getPackageName()));
+        linkButton.setContentDescription(linked ? "Link on: a verse you go to opens on both screens" : "Link off");
         lockButton.setText(locked ? "🔒" : "🔓");
-        lockButton.setContentDescription(locked ? "Locked: both screens read as one long page" : "Unlocked");
+        lockButton.setContentDescription(locked ? "Locked: both screens scroll together" : "Unlocked: each screen scrolls by itself");
         showArrow();
         final View target = on;
         if (target != null) stripScroll.post(() -> {
@@ -1307,7 +1318,7 @@ abstract class PaneActivity extends Activity {
                         + "<b>2. Open a book</b><br>+ opens a new tab on that screen: Library, Bible, Search and more. In the Library, tap anywhere on a book.<br><br>"
                         + "<b>3. Tabs</b><br>Every tab stays in the dark bar at the top of its screen. Tap a tab to go back to it, ✕ closes it. Swipe the bar sideways to see more tabs. Hold a tab to move it to the other screen.<br><br>"
                         + "<b>4. The arrow: this page on the other screen too</b><br>The arrow opens this page on the other screen, in a new tab. Nothing is removed there: the page you had is still in that screen's dark bar.<br>The arrow is now ↩ on both screens. Tap it to bring back what each screen had, even after you opened other books in the meantime. Those stay in the dark bar, and Link and the lock go back to how they were too.<br>To send another page while ↩ shows: ⋮, then Open this on the other screen.<br><br>"
-                        + "<b>5. Link and lock</b><br>With both off, each screen scrolls by itself. Turning one on turns the other off.<br>Link on: both screens show the same verse and scroll together, for example in two different Bibles.<br>🔒 Locked: both screens read like one long page. The bottom screen goes on where the top one ends, and they move together, whichever one you scroll. Tap 🔒 to unlock.<br>For one book across both screens, tap the arrow first and then the lock. A line that is cut off at the end of one screen shows again on the other. Books without Bible verses in common stay separate.<br><br>"
+                        + "<b>5. The chain and the lock</b><br>Two switches, each with a job of its own.<br><b>The lock is for scrolling.</b> 🔓 Unlocked: each screen scrolls by itself. 🔒 Locked: both scroll together, whichever one you move.<br><b>The chain (Link) is for verses.</b> While it is whole, a verse you go to on one screen, typed or tapped, opens on the other one too. Broken: each screen keeps its own place.<br>What you see while locked: the same book on both reads like one long page, and the bottom screen goes on where the top one ends. Two different Bibles do that too, or stay on the same verse if the chain is whole.<br>For one book across both screens, tap the arrow first and then the lock. A line that is cut off at the end of one screen shows again on the other. Books without Bible verses in common stay separate.<br><br>"
                         + "<b>6. Turn the screens</b><br>Turn the device, and both screens turn with it. ↻ has three choices:<br>Auto Rotate: On or Off.<br>Fix rotation, if the picture is the wrong way: it matches both screens to how you hold the device. If that does not help, choose it again and put the device down on a table when it asks.<br>Manual rotate: turn both screens with ← and →, on the screen or on the D-pad.<br>While locked, the left screen comes first when sideways, otherwise the upper one.<br><br>"
                         + "<b>7. More, in ⋮</b><br>Larger and smaller text, Swap screens, and Another app on this screen.<br>Limited view shows books as plain text on that screen, Full view changes it back. If a book does not appear, the app offers that switch.<br><br>"
                         + "<b>8. Typing</b><br>If no keyboard comes up for a text box, the other screen shows a line to type in. ⋮, Type here from the other screen, opens it too.<br><br>"
@@ -1413,18 +1424,39 @@ abstract class PaneActivity extends Activity {
         for (Tab t : tabs) if (t.web != null) applyWidth(t.web);
     }
 
-    private void readTogether(int mode) {
-        Hub.setMode(this, mode);
-        if (mode != Hub.APART) lineUp(4);
+    private String lockedHow() {
+        return sameVerse() ? "Locked: both screens scroll together, on the same verse"
+                : "Locked: the " + (turn % 2 == 0 ? "lower" : "right") + " screen continues where the other one ends";
+    }
+
+    /** The book that is open on this screen, or "". */
+    String book() {
+        if (tabs.isEmpty()) return "";
+        String s = whatIs(tab().url);
+        return s.startsWith("/") || s.equals("nothing") ? "" : s;
+    }
+
+    /** Linked and locked, two different books keep to the same verse. The same one would show the same text twice, so it stays one long page. */
+    private boolean sameVerse() {
+        if (!Hub.linked(this) || !Hub.locked(this)) return Hub.linked(this);
+        return book().isEmpty() || Link.book.isEmpty() ? byVerse : !book().equals(Link.book);
+    }
+
+    /** Another book is open, here or on the other screen. What the last place meant may be over with that. */
+    void booksChanged(boolean here) {
+        if (!Hub.linked(this) || !Hub.locked(this) || sameVerse() == byVerse) return;
+        Hub.place = null;
+        pair();
+        if (here && (follow || Hub.leader != which())) Hub.askForPlace();
     }
 
     /**
-     * The screens were just linked or locked here: brings the other one to its place right away. While locked that is
+     * The screens were just linked or locked here: brings the other one to its place right away. As one long page that is
      * where this one's text ends (or begins). A
      * book at its title page has no verse, so that one goes to the last place instead. The box that shows the verse is
      * also empty for a moment on the way to one.
      */
-    private void lineUp(int looks) {
+    void lineUp(int looks) {
         WebView w = tab().web;
         if (w == null) return;
         stopFollowing();
@@ -1441,7 +1473,7 @@ abstract class PaneActivity extends Activity {
                 if (mine != chase || "\"ok\"".equals(told)) return; // the page will say where it is
                 if ("\"wait\"".equals(told) && looks > 1)
                     ui.postDelayed(() -> { if (mine == chase && tab().web == w) lineUp(looks - 1); }, 700);
-                else if (!v.equals("\"\"")) try { Hub.placeChanged(this, Hub.placeOf(new JSONArray("[" + v + "]").getString(0))); }
+                else if (!v.equals("\"\"")) try { Hub.placeChanged(this, Hub.placeOf(new JSONArray("[" + v + "]").getString(0)), true); }
                 catch (JSONException x) { throw new IllegalStateException(x); }
             });
         });
@@ -1451,7 +1483,7 @@ abstract class PaneActivity extends Activity {
     private void heard(Tab t, String message) {
         if (t != tab()) return;
         if (message.startsWith("~")) { // for every picture while the book moves
-            if (Hub.leader == which() && Hub.together(this) && !following) Hub.glide(message.substring(1));
+            if (Hub.leader == which() && Hub.locked(this) && !following) Hub.glide(message.substring(1));
             return;
         }
         try {
@@ -1461,13 +1493,15 @@ abstract class PaneActivity extends Activity {
             boolean leads = Hub.leader == which();
             if (o.has("ready")) {
                 if (following) return; // it is being brought to its place already
-                if (leads && !follow && (o.optBoolean("sent") || Hub.place == null)) lineUp(4);
+                boolean sent = o.optBoolean("sent");
+                if (sent && !Hub.locked(this) && !follow && !t.moved) return; // only opened again where it was, as after a restart
+                if (leads && !follow && (sent || Hub.place == null)) lineUp(4);
                 else if (Hub.place != null) { follow = false; goToPlace(Hub.place); }
             } else if (o.has("resized")) {
-                if (keyboard) return; // until it is gone
-                if (leads) { if (Hub.locked(this)) lineUp(1); }
+                if (keyboard || !Hub.locked(this)) return; // until it is gone
+                if (leads) { if (!sameVerse()) lineUp(1); }
                 else if (Hub.place != null) goToPlace(Hub.place);
-            } else if (!following) Hub.placeChanged(this, o.toString());
+            } else if (!following) Hub.placeChanged(this, o.toString(), Hub.locked(this) || o.optBoolean("went"));
         } catch (JSONException x) { /* not from pages.js after all */ }
     }
 
@@ -1488,12 +1522,14 @@ abstract class PaneActivity extends Activity {
 
     /** Tells the page whether it is the first or the second one of two, shows the same verse as the other, or is by itself. */
     void pair() {
+        byVerse = sameVerse();
         WebView w = tab().web;
         if (w != null) w.evaluateJavascript("window.__duoPages&&(" + side() + ")", null);
     }
 
     private String side() {
-        return "__duoPages.side='" + (!Hub.together(this) ? "" : Hub.linked(this) ? "same" : Hub.crossed == (which() == Hub.BOTTOM) ? "first" : "second") + "'";
+        return "__duoPages.loose=" + !Hub.locked(this) + ",__duoPages.side='" + (!Hub.together(this) ? "" : byVerse ? "same"
+                : Hub.crossed == (which() == Hub.BOTTOM) ? "first" : "second") + "'";
     }
 
     /** Puts this screen's book where the other one's text ends or begins. */
@@ -1578,9 +1614,11 @@ abstract class PaneActivity extends Activity {
                         if (!Hub.together(PaneActivity.this)) return;
                         if (Hub.place != null) goToPlace(Hub.place);
                         else if (Hub.verse != null) goToPlace(Hub.placeOf(Hub.verse));
-                    } else if (r.startsWith("moved|") && !following) { // else it arrived; that is not the user moving
-                        Hub.verseChanged(PaneActivity.this, r.substring(6));
-                        if (Hub.together(PaneActivity.this) && !tab().exact) Hub.placeChanged(PaneActivity.this, Hub.placeOf(r.substring(6)));
+                    } else if ((r.startsWith("moved|") || r.startsWith("went|")) && !following) { // else it arrived; that is not the user moving
+                        String to = r.substring(r.indexOf('|') + 1);
+                        Hub.verseChanged(PaneActivity.this, to);
+                        if (Hub.together(PaneActivity.this) && !tab().exact)
+                            Hub.placeChanged(PaneActivity.this, Hub.placeOf(to), Hub.locked(PaneActivity.this) || r.startsWith("went|"));
                     }
                 } catch (JSONException ignored) { /* page was mid-load */ }
             });
@@ -1889,11 +1927,16 @@ abstract class PaneActivity extends Activity {
         return v;
     }
 
+    /** Lights up when pressed. */
+    private static RippleDrawable ripple() {
+        return new RippleDrawable(ColorStateList.valueOf(0x66FFFFFF), null, new ColorDrawable(Color.WHITE));
+    }
+
     private TextView button(String text, String description, View.OnClickListener l) {
         TextView v = label(text, 0xFFF4F1EA);
         v.setTextSize(text.length() == 1 ? 20 : 13);
         v.setMinWidth(dp(48));
-        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66FFFFFF), null, new ColorDrawable(Color.WHITE))); // lights up when pressed
+        v.setBackground(ripple());
         v.setContentDescription(description);
         v.setOnClickListener(l);
         v.setLayoutParams(new LinearLayout.LayoutParams(-2, ViewGroup.LayoutParams.MATCH_PARENT));

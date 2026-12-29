@@ -1,6 +1,6 @@
 # Logos Duo
 
-**[Download the app](https://github.com/mariobasketball/LOGOS-Dual-for-AYN-THOR/raw/main/LogosDuo-Beta-1.0.5.apk)** (Android, a small `.apk` file).
+**[Download the app](https://github.com/mariobasketball/LOGOS-Dual-for-AYN-THOR/raw/main/LogosDuo-Beta-1.0.6.apk)** (Android, a small `.apk` file).
 Then see [Install](#install-on-the-thor), [Use](#use) or [What's in this project](#whats-in-this-project).
 
 This is a simple app made specifically for LOGOS Bible Software users with AYN THOR or similar devices.
@@ -36,13 +36,14 @@ The same steps are in the app: **⋮ > Controls and help**.
    that screen's dark bar. The arrow is now **↩** on both screens. Tap it to bring back what each screen had, even after you opened other books in the
    meantime. Those stay in the dark bar, and Link and the lock go back to how they were too. To send another page while ↩ shows: **⋮**, then
    **Open this on the other screen**.
-5. **Link and lock.** Two buttons for two ways of reading. With both off, which is how the app starts, each screen scrolls by itself. Turning one
-   on turns the other off.
-   - **Link on:** both screens show the same verse and scroll together, for example in two different Bibles.
-   - 🔒 **Locked:** both screens read like one long page. The bottom screen goes on where the top one ends, and they move together, whichever one you
-     scroll. For one book across both screens, tap the arrow first and then the lock. 🔓 means unlocked.
-   - While locked, a line that is cut off at the end of one screen shows again on the other, and two different Bibles go by verse. Books without Bible
-     verses in common stay separate.
+5. **The chain and the lock.** Two switches, each with a job of its own. The app starts with both off.
+   - **The lock is for scrolling.** 🔓 Unlocked: each screen scrolls by itself. 🔒 Locked: both scroll together, whichever one you move.
+   - **The chain (Link) is for verses.** While it is whole, a verse you go to on one screen, typed or tapped, opens on the other one too. Broken: each
+     screen keeps its own place.
+   - What you see while locked: the same book on both reads like one long page, and the bottom screen goes on where the top one ends. Two different
+     Bibles do that too, or stay on the same verse if the chain is whole, which is good for comparing them.
+   - For one book across both screens, tap the arrow first and then the lock. A line that is cut off at the end of one screen shows again on the other.
+     Books without Bible verses in common stay separate.
 6. **Turn the screens** by turning the device: both screens turn with it, so you can hold it like a book. **↻** has three choices:
    - **Auto Rotate: On/Off.** Off keeps both screens as they are.
    - **Fix rotation**, if the picture is the wrong way: it matches both screens to how you hold the device. If that does not help, choose it again and
@@ -96,7 +97,7 @@ To use the app you only need the `.apk` file. Everything else is the source code
 
 | File or folder | What it is |
 |---|---|
-| `LogosDuo-Beta-1.0.5.apk` | The app |
+| `LogosDuo-Beta-1.0.6.apk` | The app |
 | `AndroidManifest.xml` | Its name, version and permissions |
 | `src/app/logosduo` | The code, see below |
 | `res/raw/pages.js` | Runs in each book's page: keeps the two screens together, exact to the line |

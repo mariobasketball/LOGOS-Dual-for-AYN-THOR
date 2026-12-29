@@ -4,20 +4,25 @@
  * offset in the book and as a verse. The same book on both screens uses the offset, two different ones use the verse.
  *
  * Logos draws a book with an engine of its own. It reports the first and the last character on the screen, and it can
- * be scrolled in small steps. While the screens are linked instead, both start with the same verse. The movement itself is
+ * be scrolled in small steps. While the screens are linked, both start with the same verse. Unless they are locked too, they
+ * scroll apart from each other, and only a place that the user goes to counts for both, such as a verse typed into Logos'
+ * box. Logos sends its engine there with a command of its own, which scrolling never uses. The movement itself is
  * read from what the engine draws, picture by picture, so that the other screen can glide along: the screen in use says
  * where in the text it is, to a fraction of a line, and the other one steers there. When the engine cannot be found,
  * nothing is reported and the app compares verses only.
  */
 (function () {
   if (window.__duoPages) return;
-  var me = window.__duoPages = { side: '' };   // while locked 'first' or 'second'; 'same' while linked; else ''
+  var me = window.__duoPages = { side: '',     // as one long page 'first' or 'second'; with the same verse on both 'same'; else ''
+    loose: false,                              // not locked: each screen scrolls by itself
+    meant: false };                            // the user's last touch was a tap or a verse typed, not a scroll
   var now = null, probe = null, engine = null; // the characters on the screen; a measurement under way; whose they are
   var quiet = 0, down = false, turn = 0;       // nobody has touched this page until then; a finger is on it; which move is the latest
   var live = 0, settled = 0, watch = 0, resize = 0, sentAt = null;
   var density = 0, line = 0;                   // characters in one step of the engine, and in one line
   var pos = null, starts = [], layout = '';    // the upper and the lower edge in the text, to a fraction of a line; where lines begin
   var rest = 0, out = 0, drawn = 0, told = 0;            // steps that the engine has not drawn yet; its last picture; the last word to the other screen
+  var went = false, placing = false;           // Logos was sent to a place by the user; it is being sent by this script
   var name = Math.floor(Math.random() * 1e9), run = 0, ran = 0; // how far this page was scrolled, in characters
   var apart = false;                           // the other screen's book has no place in common with this one
   var glide = { on: false, left: 0, rest: 0, from: null, x: 0, to: null, last: 0, put: 0, then: null };
@@ -175,7 +180,7 @@
       pos[1] += far;
       keep(by > 0, by < 0);
     }
-    if (!me.side || !pos || Date.now() < quiet || Math.abs(run - ran) < 0.5) return;
+    if (!me.side || me.loose || !pos || Date.now() < quiet || Math.abs(run - ran) < 0.5) return;
     ran = run;
     told = Date.now();
     var at = pos[me.side === 'first' ? 1 : 0], v = verse(b, at);
@@ -240,13 +245,14 @@
   /** Whether this book goes by Bible verses at all. */
   function verses(b) { return places(b).refs.size > 0; }
 
-  function report(b, at, exact) {
+  function report(b, at, exact, goes) {
     var v = verse(b, at), i = box();
     say({
       id: b.props.resourceId, ver: (b.props.resourceInfo || {}).version, at: Math.round(at), exact: exact, within: me.side === 'same',
       ref: v && plain(v.m.rawReference), label: v ? v.m.label : me.side === 'same' && i ? i.value : null,
-      part: v && Math.round(v.part * 1000) / 1000, by: told ? name : 0
+      part: v && Math.round(v.part * 1000) / 1000, by: told ? name : 0, went: went || !!goes
     });
+    went = false;
   }
 
   // ------------------------------------------------------------------ measuring
@@ -321,28 +327,36 @@
 
   // ------------------------------------------------------------------ this screen leads
 
-  /** The screen has come to rest: find the exact place. A line that is cut off at the border counts for the other screen. */
-  function settle(all) {
+  /**
+   * The screen has come to rest: find the exact place. A line that is cut off at the border counts for the other screen.
+   * A part of the book that was not open yet has no verses for a moment, and without them another book cannot follow.
+   */
+  function settle(all, looks) {
     settled = 0;
     var b = book();
     if (!b || !now || !me.side || (!all && Date.now() < quiet)) return;
-    if (down || probe || (all && glide.on)) { settled = setTimeout(settle, 120, all); return; }
+    if (down || probe || (all && glide.on)) { settled = setTimeout(settle, 120, all, looks); return; }
+    looks = looks || 0;
+    if (looks < 15 && !verse(b, now[0]) && verses(b)) {
+      settled = setTimeout(settle, 200, all, looks + 1);
+      if (looks || me.side === 'same') return; // the same book can go by the offset right away
+    }
     keep(true, true);
     var first = me.side === 'first', f = now[0], l = now[1];
     if (me.side === 'same') { // the verse that Logos names may begin within the first lines
       var i = box(), at = i && places(b).labels.get(i.value);
-      return report(b, at > f && at < f + 2.5 * Math.max(line, 40) ? at : f, true);
+      return report(b, at > f && at < f + 2.5 * Math.max(line, 40) ? at : f, true, all);
     }
     if (first && f < 600) return report(b, l + 1, true); // no room above to measure in
     edge(b, first ? 1 : 0, 25, function (e) {
-      if (now[0] !== f) b.navigateToAbsoluteOffset(f); // the measurement did not end where it began
+      if (now[0] !== f) send(b, f); // the measurement did not end where it began
       var cut = e && e.shown < 0.7;
       report(b, first ? (cut ? e.next + 1 : l + 1) : (cut ? e.next : f), true);
     });
   }
 
   function moved(b, same, resized) {
-    if (!me.side) return;
+    if (!me.side || (me.loose && resized)) return;
     if (resized) { // turned, or a banner went away: whoever leads, the text no longer ends where it did
       clearTimeout(resize);
       resize = setTimeout(function () { resize = 0; say({ resized: true }); }, 400);
@@ -351,7 +365,7 @@
     if (Date.now() < quiet) return;
     clearTimeout(settled); // the engine calls for every picture while it moves
     settled = setTimeout(settle, 220);
-    if (live || same) return;
+    if (me.loose || live || same) return;
     live = setTimeout(function () {
       live = 0;
       if (!me.side || !now || Date.now() < quiet || probe || Date.now() - told < 150) return; // told already, picture by picture
@@ -392,9 +406,30 @@
     density = line = told = 0;
     quiet = Date.now() + 2500;
     halt();
+    try { heed(b); } catch (e) { /* then only the button brings the other screen along */ }
     try { track(b); } catch (e) { /* then the other screen moves line by line */ }
     nudge(b);
     say({ ready: true, sent: location.pathname.indexOf('/references/') > 0 });
+  }
+
+  /** Notices when Logos sends the book to a place, even one that is on the screen already. */
+  function heed(b) {
+    var g = b.sinaiXController.sinaiWebGLClient, was = g.postCustomMessage;
+    if (was.__duo) return;
+    (g.postCustomMessage = function (m) {
+      if (!placing && m && m.requestId === 'ResourceControl.setToTextPosition') {
+        went = true;
+        clearTimeout(settled);
+        settled = setTimeout(settle, 400);
+      }
+      return was.apply(this, arguments);
+    }).__duo = true;
+  }
+
+  /** This script sends the book there, not the user. */
+  function send(b, at) {
+    placing = true;
+    try { b.navigateToAbsoluteOffset(at); } finally { placing = false; }
   }
 
   /** One step down and up again: too small to see, but it makes the engine say where it is. */
@@ -499,7 +534,7 @@
       var i = box();
       if (me.side !== 'same' || p.named || !p.label || !i || i.value === p.label) return;
       p.named = true;
-      b.navigateToAbsoluteOffset(at);
+      send(b, at);
     };
     // Something Logos still had on its way can move the book again, or it was still laying out the text when this measured it.
     var right = function () {
@@ -526,7 +561,7 @@
 
   /** Without a glide. The first screen ends there, the second one starts there. */
   function put(b, at) {
-    b.navigateToAbsoluteOffset(at);
+    send(b, at);
     if (me.side === 'first') scroll(b, -Math.ceil(height(b)));
   }
 
@@ -537,6 +572,7 @@
     window.addEventListener(k, function (e) {
       if (!e.isTrusted) return;
       quiet = 0;
+      went = me.meant = false; // so far
       turn++; // the user has taken over
       halt();
       clearTimeout(watch);
@@ -546,6 +582,11 @@
   ['pointerup', 'pointercancel', 'touchend', 'touchcancel'].forEach(function (k) {
     window.addEventListener(k, function (e) { if (!e.touches || !e.touches.length) down = false; }, { capture: true, passive: true });
   });
+  window.addEventListener('submit', function () { me.meant = true; }, true);
+  window.addEventListener('click', function (e) {
+    if (e.isTrusted && !(e.target.closest && e.target.closest('.resourcetext') && !e.target.closest('a[href]'))) me.meant = true;
+  }, true);
+  window.addEventListener('touchmove', function () { me.meant = false; }, { capture: true, passive: true });
   setInterval(listen, 600);
   listen();
 })();
