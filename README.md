@@ -27,7 +27,7 @@ internet connection.
 | **+** | New tab on this screen: Library, Bible, Search, Factbook, Notes, or a copy of this tab |
 | **↓ / ↑** | Open this page on the other screen too |
 | Hold a tab | Move it to the other screen, open it there too, or close it |
-| **Link** | Gold = both screens follow the same verse, led by the screen you touch. Grey = separate |
+| **Link on / Link off** | On (gold) = both screens follow the same verse, led by the screen you touch. Turning it on brings the other screen to your verse. Off (grey) = separate |
 | **⋮** | Swap screens, rotate, text size for this screen, another app on this screen, check for updates, help |
 | Left / right stick | Scroll the top / bottom screen |
 | L1, R1 / L2, R2 | Change tabs on the top / bottom screen |
