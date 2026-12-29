@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.hardware.display.DisplayManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Display;
 
 import org.json.JSONArray;
@@ -30,6 +32,11 @@ final class Hub {
     static int leader = TOP;
     /** Where the user last read, such as "John 3:16". */
     static String verse;
+    /** While locked: where the first screen's text ends and the second one's begins, as pages.js reports it. While linked: the verse. */
+    static String place;
+    /** The top screen's pages are on the bottom one, because that is the left or upper one as the device is held. */
+    static boolean crossed;
+    private static final Handler ui = new Handler(Looper.getMainLooper());
 
     private Hub() {}
 
@@ -73,7 +80,7 @@ final class Hub {
         try {
             for (Map.Entry<String, ?> e : prefs(c).getAll().entrySet()) {
                 String k = e.getKey();
-                if (k.matches("(pane|width|turn|base|way)" + which + "|fixed" + which + "\\d|linked|fullFirst")) o.put(k, e.getValue());
+                if (k.matches("(pane|width|turn|base|way)" + which + "|fixed" + which + "\\d|linked|locked|fullFirst")) o.put(k, e.getValue());
             }
         } catch (JSONException x) {
             throw new IllegalStateException(x);
@@ -81,21 +88,34 @@ final class Hub {
         return o.toString();
     }
 
-    static boolean linked(Context c) { return prefs(c).getBoolean("linked", true); }
+    /** The two ways to read on both screens together. Linked: the same verse on both. Locked: one long page. Never both at once. */
+    static final int APART = 0, LINKED = 1, LOCKED = 2;
 
-    static void setLinked(Context c, boolean on) {
-        keepLinked(c, on);
-        sendLinked(on);
+    static int mode(Context c) {
+        return prefs(c).getBoolean("locked", false) ? LOCKED : prefs(c).getBoolean("linked", false) ? LINKED : APART;
     }
 
-    private static void keepLinked(Context c, boolean on) {
-        prefs(c).edit().putBoolean("linked", on).apply();
-        if (pane != null) pane.refreshBar();
+    static boolean linked(Context c) { return mode(c) == LINKED; }
+
+    static boolean locked(Context c) { return mode(c) == LOCKED; }
+
+    static boolean together(Context c) { return mode(c) != APART; }
+
+    static void setMode(Context c, int mode) {
+        keepMode(c, mode);
+        sendMode(mode);
     }
 
-    private static void sendLinked(boolean on) {
-        Bundle b = Link.say("linked");
-        b.putBoolean("on", on);
+    private static void keepMode(Context c, int mode) {
+        if (mode != mode(c)) place = null; // it means something else now
+        prefs(c).edit().putBoolean("linked", mode == LINKED).putBoolean("locked", mode == LOCKED).apply();
+        if (pane != null) { pane.refreshBar(); pane.pair(); }
+        arrange();
+    }
+
+    private static void sendMode(int mode) {
+        Bundle b = Link.say("mode");
+        b.putInt("mode", mode);
         Link.send(b);
     }
 
@@ -185,6 +205,28 @@ final class Hub {
         Link.send(b);
     }
 
+    /**
+     * While locked, the pages go by how the device is held: the left or upper screen has the top screen's. The top one's
+     * process sees to that for both. Unlocking leaves the pages where they are until the device is held normally again.
+     */
+    static void arrange() {
+        if (Duo.bottom) return; // the other process has heard of it
+        ui.removeCallbacks(arranging);
+        ui.postDelayed(arranging, 600);
+    }
+
+    private static final Runnable arranging = () -> {
+        PaneActivity p = pane;
+        if (p == null || !p.started || !Link.open || !Link.started || p.turn() != Link.turn) return;
+        boolean want = p.turn() >= 2 && (crossed || locked(p));
+        if (want == crossed) return;
+        crossed = want;
+        prefs(p).edit().putBoolean("crossed", want).apply();
+        p.pair();
+        sendState();
+        swap(p);
+    };
+
     // -------------------------------------------------------------- together
 
     static void lead() {
@@ -193,7 +235,30 @@ final class Hub {
         Link.send("lead");
     }
 
-    /** A verse change on one screen moves the other, but only from the screen in use. */
+    /** The border between the screens has moved, or the verse for both has changed. The other one follows, but only the screen in use. */
+    static void placeChanged(PaneActivity from, String to) {
+        if (from.which() != leader) return;
+        place = to;
+        Bundle b = Link.say("place");
+        b.putString("place", to);
+        Link.send(b);
+    }
+
+    /** The screen in use is moving, and the other one moves along. Two numbers, see pages.js. */
+    static void glide(String to) {
+        if (!to.matches("\\d{1,10},-?[\\d.]{1,20}")) return;
+        Bundle b = Link.say("glide");
+        b.putString("to", to);
+        Link.send(b);
+    }
+
+    /** A place of which only the verse is known. */
+    static String placeOf(String verse) {
+        try { return new JSONObject().put("label", verse).put("exact", true).toString(); }
+        catch (JSONException x) { throw new IllegalStateException(x); }
+    }
+
+    /** Both screens remember the last verse, for a book that is opened later. */
     static void verseChanged(PaneActivity from, String ref) {
         if (from.which() != leader) return;
         verse = ref;
@@ -214,7 +279,19 @@ final class Hub {
         b.putBoolean("started", pane != null && pane.started);
         b.putBoolean("lent", pane != null && pane.lent);
         b.putBoolean("keyboard", pane != null && pane.keyboard);
+        b.putInt("turn", pane == null ? 0 : pane.turn());
+        b.putBoolean("manual", pane != null && pane.manual);
+        if (pane != null) b.putBoolean("auto", pane.auto());
+        b.putBoolean("crossed", crossed);
         b.putLong("stopped", pane == null ? 0 : pane.stopped); // counts from when the device started, so the same for both
+        Link.send(b);
+    }
+
+    /** Which side is up while the device is held normally, or that this has to be found out again. */
+    static void sendNormal(int side, boolean again) {
+        Bundle b = Link.say("normal");
+        b.putInt("side", side);
+        b.putBoolean("again", again);
         Link.send(b);
     }
 
@@ -222,7 +299,10 @@ final class Hub {
     static void introduce() {
         sendState();
         if (Duo.bottom) Own.sync(false);
-        else sendLinked(linked(Duo.app));
+        else {
+            sendMode(mode(Duo.app));
+            if (pane != null) sendNormal(pane.normal(), false);
+        }
     }
 
     /** Something the other screen sent. */
@@ -235,22 +315,39 @@ final class Hub {
                 Link.lent = b.getBoolean("lent");
                 Link.keyboard = b.getBoolean("keyboard");
                 Link.stopped = b.getLong("stopped");
+                Link.turn = b.getInt("turn");
+                Link.manual = b.getBoolean("manual");
+                if (pane != null && Link.open) {
+                    if (!Duo.bottom) pane.sameTurn();
+                    else if (b.getBoolean("auto") != pane.auto()) pane.auto(b.getBoolean("auto"));
+                }
+                if (Duo.bottom && crossed != b.getBoolean("crossed")) {
+                    crossed = !crossed;
+                    if (pane != null) pane.pair();
+                }
+                arrange();
                 return;
-            case "linked": keepLinked(Duo.app, b.getBoolean("on")); return;
+            case "mode": keepMode(Duo.app, b.getInt("mode")); return;
             case "lead": leader = other(Duo.here()); return;
             case "jar?": case "jar": case "put": Own.receive(what, b); return;
         }
-        if (what.equals("verse")) verse = b.getString("ref");
+        if (what.equals("verse")) { verse = b.getString("ref"); return; }
+        if (what.equals("place")) { if (!together(Duo.app)) return; place = b.getString("place"); }
         PaneActivity p = pane;
         if (p == null) return;
         switch (what) {
-            case "verse": if (linked(p)) p.goToVerse(verse); break;
+            case "place": p.goToPlace(place); break;
+            case "glide": if (locked(p) && b.getString("to") != null) p.glide(b.getString("to")); break;
             case "tab": p.newTab(b.getString("url"), b.getString("title")); break;
             case "swap": giveTabs("swapped"); // and take theirs
-            case "swapped": save(p, b.getString("tabs")); p.restoreTabs(); break;
+            case "swapped": save(p, b.getString("tabs")); p.restoreTabs(); p.rejoin(); break;
             case "step": p.stepTab(b.getInt("by")); break;
             case "wheel": p.wheel(b.getFloat("by")); break;
-            case "turn": p.setTurn(b.getInt("quarters")); break;
+            case "turn": p.setTurn(b.getInt("quarters"), b.getBoolean("again")); break;
+            case "normal": p.learnNormal(b.getInt("side"), b.getBoolean("again")); break;
+            case "auto": p.auto(b.getBoolean("on")); break;
+            case "manualEnd": p.hidePanel(); break;
+            case "picture": p.setPictureOnly(b.getBoolean("on")); break;
             case "park": p.park(); break;
             case "back": p.backToTabs(); break;
             case "close": p.finishAndRemoveTask(); break;

@@ -10,6 +10,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Point;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -22,9 +23,7 @@ import android.view.Display;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
-import android.view.Menu;
 import android.view.MotionEvent;
-import android.view.SubMenu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -43,8 +42,8 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.PopupMenu;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -127,6 +126,7 @@ abstract class PaneActivity extends Activity {
             + "i.dispatchEvent(new Event('input',{bubbles:true}));"
             + "setTimeout(function(){i.closest('form').requestSubmit()},60);return was;})(%s)";
 
+    /** The one verse of a book on this screen: "" at a title page, null without a book. */
     private static final String CURRENT_VERSE =
             "(function(){var i=[].slice.call(document.querySelectorAll('input[data-amplitude-id=\"resource-navigation-input\"]'))"
             + ".filter(function(e){return e.offsetParent})[0];return i?i.value:null})()";
@@ -143,7 +143,9 @@ abstract class PaneActivity extends Activity {
 
     /** "waiting" while a book on this page has not been drawn yet, or Logos says that it cannot be. */
     private static final String STUCK =
-            "(function(){if(!navigator.onLine)return '';var b=0,w=0;"
+            "(function(){var home=document.querySelector('#main-workspace .home-container,.home-container');"
+            + "if(/[?&]homePage=true/.test(location.search)&&home&&home.offsetParent)return '';" // Logos' own start page covers the book
+            + "if(!navigator.onLine)return '';var b=0,w=0;"
             + "[].slice.call(document.querySelectorAll('.panel-container.selected')).forEach(function(p){"
             + "if(!p.offsetParent||!p.querySelector('input[data-amplitude-id=\"resource-navigation-input\"]'))return;b++;"
             + "var c=p.querySelector('canvas'),r=c&&c.getBoundingClientRect();"
@@ -190,6 +192,19 @@ abstract class PaneActivity extends Activity {
             + "location.assign(a.pathname+'?layout=one');"
             + "},true)})();";
 
+    private static String pages;
+
+    /** The script that makes both screens read like one long page. */
+    private String pages() {
+        if (pages == null) try (java.io.InputStream in = getResources().openRawResource(getResources().getIdentifier("pages", "raw", getPackageName()))) {
+            java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[8192];
+            for (int n; (n = in.read(b)) > 0; ) all.write(b, 0, n);
+            pages = all.toString("UTF-8");
+        } catch (java.io.IOException x) { throw new IllegalStateException(x); }
+        return pages;
+    }
+
     static final class Tab {
         String url, title;
         WebView web;
@@ -200,6 +215,7 @@ abstract class PaneActivity extends Activity {
         List<String> log; // what went wrong, only while the check runs
         String fault;     // what kept Logos' book engine from starting, for the offer to say
         long filled;      // when an empty page was last replaced by the Library
+        boolean exact;    // its page says where the text on the screen begins and ends, see pages.js
     }
 
     private final List<Tab> tabs = new ArrayList<>();
@@ -207,23 +223,36 @@ abstract class PaneActivity extends Activity {
     private int pageWidth; // width the page is laid out at, in CSS pixels
     private LinearLayout strip;
     private HorizontalScrollView stripScroll;
-    private TextView linkButton, errorView;
+    private TextView linkButton, lockButton, otherButton, errorView;
     private FrameLayout stage;
     private ProgressBar progress;
     private Turner turner;
+    private FrameLayout frame;  // everything on this screen, and a menu over it
+    private View sheet;         // that menu, while it is open
+    private Held held;
     private int turn, base;    // quarters clockwise from normal; how Android had the display when it was normal
-    private boolean flipped;
-    private int waited;
+    private boolean wide;      // whether the screen was wider than high then
+    private boolean flipped;   // this display counts the quarters the other way round
+    private boolean reversed;  // and this one has its normal way as the "reverse" one
+    private View panel;        // a message in the middle of the screen, such as Manual rotate
+    boolean manual;            // that is what it is
+    private long manualAt, fixedAt = -200000;
+    private int fixes, hat;
+    private boolean triedOther;
+    private final boolean[] refuses = new boolean[4]; // the turns that Android would not make, asked again after a restart
+    private int waited, fits;
+    private boolean asked;     // Android, to turn the display
+    private long turnedAt;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private float stickLeft, stickRight;
     private boolean scrolling, leftDown, rightDown;
     private Runnable retry;
-    private boolean follow;    // the user switched tabs: bring that book to the shared verse
+    private boolean follow;    // the user switched tabs: bring that book to the shared place
     private int waits;
     private boolean following; // on its way there
-    private final java.util.Set<String> lately = new java.util.HashSet<>(); // verses the other screen sent in quick succession
-    private long sentAt;
     private int chase;         // tells an old answer from the current one
+    private String gliding;    // how far the other screen has moved, while this page is busy
+    private long glideBusy;
     private int stuck, blank;  // how often the book on show was still missing, or empty
     private int vacant;        // how often the page was seen without any book
     private LinearLayout offer;
@@ -237,6 +266,7 @@ abstract class PaneActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         Hub.pane = this;
+        if (which() == Hub.TOP) Hub.crossed = Hub.prefs(this).getBoolean("crossed", false);
         Link.connect();
         pageWidth = Hub.prefs(this).getInt("width" + which(), which() == Hub.TOP ? 860 : 520);
 
@@ -253,14 +283,24 @@ abstract class PaneActivity extends Activity {
         stripScroll.addView(strip);
         bar.addView(stripScroll, new LinearLayout.LayoutParams(0, -1, 1));
         bar.addView(button("+", "New tab", this::showNewTab));
-        bar.addView(button(which() == Hub.TOP ? "↓" : "↑", "Open this on the other screen",
-                v -> sendToOther(tabs.get(active), false)));
-        linkButton = button("Link", "Keep both screens on the same verse", v -> {
+        otherButton = button("↓", "Open this on the other screen", v -> sendToOther(tabs.get(active), false));
+        bar.addView(otherButton);
+        bar.addView(button("↻", "Rotate", this::showRotate));
+        linkButton = button("Link off", "", v -> {
             boolean on = !Hub.linked(this);
-            Hub.setLinked(this, on);
-            toast(on ? "Screens linked: both follow the same verse" : "Screens unlinked");
+            readTogether(on ? Hub.LINKED : Hub.APART);
+            toast(on ? "Link on: both screens show the same verse" : "Link off: each screen scrolls by itself");
         });
+        linkButton.setPadding(dp(8), 0, dp(8), 0);
         bar.addView(linkButton);
+        lockButton = button("🔓", "", v -> {
+            boolean on = !Hub.locked(this);
+            readTogether(on ? Hub.LOCKED : Hub.APART);
+            toast(on ? "Locked: the " + (turn % 2 == 0 ? "lower" : "right") + " screen continues where the other one ends"
+                    : "Unlocked: each screen scrolls by itself");
+        });
+        lockButton.setTextSize(19);
+        bar.addView(lockButton);
         bar.addView(button("⋮", "Menu", this::showMenu));
         root.addView(bar, new LinearLayout.LayoutParams(-1, dp(40)));
 
@@ -313,7 +353,9 @@ abstract class PaneActivity extends Activity {
         // Full screen, but make room for the on-screen keyboard.
         turner = new Turner(this);
         turner.setBackgroundColor(BAR);
-        turner.addView(root);
+        frame = new FrameLayout(this);
+        frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        turner.addView(frame);
         turner.setOnApplyWindowInsetsListener((v, in) -> {
             int kb = android.os.Build.VERSION.SDK_INT >= 30
                     ? in.getInsets(WindowInsets.Type.ime()).bottom : 0;
@@ -323,9 +365,27 @@ abstract class PaneActivity extends Activity {
             return in;
         });
         setContentView(turner);
+        held = new Held(this);
         turn = Hub.prefs(this).getInt("turn" + which(), 0);
-        base = Hub.prefs(this).getInt("base" + which(), 0);
-        if (turn != 0) applyTurn();
+        Display d = getWindowManager().getDefaultDisplay();
+        Point size = new Point();
+        d.getRealSize(size);
+        // The display may be on its side at the moment, because Android has turned it. With two screens, wide is normal.
+        boolean shape = size.x >= size.y;
+        wide = Hub.prefs(this).getBoolean("wide" + which(), shape || Hub.secondDisplay(this) != null);
+        base = turn == 0 && shape == wide ? d.getRotation()
+                : Hub.prefs(this).getInt("base" + which(), shape == wide ? 0 : (d.getRotation() + 1) % 2);
+        if (turn == 0 && shape != wide && which() == Hub.TOP) held.trust(normalSide());
+        flipped = Hub.prefs(this).getBoolean("flipped" + which(), false);
+        reversed = Hub.prefs(this).getBoolean("reversed" + which(), false);
+        applyTurn();
+        turner.addOnLayoutChangeListener((v, l, t, r, m, ol, ot, or, om) -> {
+            if (r - l == or - ol && m - t == om - ot) return;
+            ui.post(this::fitPicture);
+            ui.removeCallbacks(checkFrame);
+            if (asked) ui.postDelayed(checkFrame, 250);
+        });
+        getSystemService(DisplayManager.class).registerDisplayListener(displays, ui);
         Blocker.clearTracking();
         Hub.fullViewFirst(this);
         restoreTabs();
@@ -378,12 +438,15 @@ abstract class PaneActivity extends Activity {
         lent = false;
         if (left) ui.postDelayed(this::bringOther, 500);
         left = false;
+        held.listen(true);
         Hub.sendState();
+        Hub.arrange();
     }
 
     @Override protected void onStop() {
         super.onStop();
         started = false;
+        held.listen(false);
         stopped = SystemClock.elapsedRealtime();
         // Turning the screen off is not leaving the app. A bottom screen that is in use by another
         // app stays with that app.
@@ -408,6 +471,7 @@ abstract class PaneActivity extends Activity {
     @Override protected void onDestroy() {
         if (Hub.pane == this) Hub.pane = null;
         Hub.sendState();
+        getSystemService(DisplayManager.class).unregisterDisplayListener(displays);
         ui.removeCallbacksAndMessages(null);
         for (Tab t : tabs) dropWeb(t);
         // Swiping the card away closes both screens.
@@ -417,6 +481,8 @@ abstract class PaneActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
+        if (sheet != null) { hideSheet(); return; }
+        if (panel != null) { hidePanel(); return; }
         if (typing.showing()) { typing.hide(); Link.send("typeEnd"); return; }
         WebView w = tab().web;
         if (w != null && w.canGoBack()) w.goBack();
@@ -448,6 +514,9 @@ abstract class PaneActivity extends Activity {
         }
         show(active);
     }
+
+    /** These pages were on the other screen until now. */
+    void rejoin() { follow = Hub.together(this); }
 
     void saveTabs() {
         try {
@@ -500,6 +569,7 @@ abstract class PaneActivity extends Activity {
             errorView.bringToFront();
         }
         showProgress();
+        pair();
         trimTabs();
         refreshBar();
         saveTabs();
@@ -695,11 +765,9 @@ abstract class PaneActivity extends Activity {
             chip.addView(x, new LinearLayout.LayoutParams(-2, -1));
             chip.setOnClickListener(v -> switchTo(n));
             chip.setOnLongClickListener(v -> {
-                PopupMenu m = new PopupMenu(this, v);
-                m.getMenu().add("Move to other screen").setOnMenuItemClickListener(q -> { sendToOther(t, true); return true; });
-                m.getMenu().add("Also open on other screen").setOnMenuItemClickListener(q -> { sendToOther(t, false); return true; });
-                m.getMenu().add("Close").setOnMenuItemClickListener(q -> { closeTab(tabs.indexOf(t)); return true; });
-                m.show();
+                new Choices(this, v).add("Move to other screen", () -> sendToOther(t, true))
+                        .add("Also open on other screen", () -> sendToOther(t, false))
+                        .add("Close", () -> closeTab(tabs.indexOf(t))).show();
                 return true;
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(32));
@@ -707,7 +775,13 @@ abstract class PaneActivity extends Activity {
             strip.addView(chip, lp);
             if (sel) on = chip;
         }
-        linkButton.setTextColor(Hub.linked(this) ? ACCENT : 0xFF8D98AB);
+        boolean linked = Hub.linked(this), locked = Hub.locked(this);
+        linkButton.setText(linked ? "Link on" : "Link off");
+        linkButton.setContentDescription(linked ? "Link on: both screens show the same verse" : "Link off");
+        linkButton.setTextColor(linked ? ACCENT : 0xFF8D98AB);
+        lockButton.setText(locked ? "🔒" : "🔓");
+        lockButton.setContentDescription(locked ? "Locked: both screens read as one long page" : "Unlocked");
+        otherButton.setText(new String[]{"↓", "→", "↑", "←"}[(turn + (which() == Hub.TOP ? 0 : 2)) % 4]); // where the other screen is
         final View target = on;
         if (target != null) stripScroll.post(() -> {
             int l = target.getLeft(), r = target.getRight(), sx = stripScroll.getScrollX();
@@ -717,95 +791,366 @@ abstract class PaneActivity extends Activity {
     }
 
     private void showNewTab(View anchor) {
-        PopupMenu m = new PopupMenu(this, anchor);
-        for (String[] p : PLACES)
-            m.getMenu().add(p[0]).setOnMenuItemClickListener(q -> { newTab(Hub.HOST + p[1], p[0]); return true; });
-        m.getMenu().add("Copy of this tab").setOnMenuItemClickListener(q -> { newTab(tab().url, tab().title); return true; });
-        m.show();
+        Choices m = new Choices(this, anchor);
+        for (String[] p : PLACES) m.add(p[0], () -> newTab(Hub.HOST + p[1], p[0]));
+        m.add("Copy of this tab", () -> newTab(tab().url, tab().title)).show();
     }
 
     private void showMenu(View anchor) {
-        PopupMenu m = new PopupMenu(this, anchor);
-        item(m, "Move tab to other screen", () -> sendToOther(tab(), true));
-        item(m, "Swap screens", () -> Hub.swap(this));
-        SubMenu r = m.getMenu().addSubMenu("Rotate");
-        item(r, "This screen: turn left", () -> setTurn(turn + 3));
-        item(r, "This screen: turn right", () -> setTurn(turn + 1));
-        item(r, "Both screens: turn left", () -> turnBoth(turn + 3));
-        item(r, "Both screens: turn right", () -> turnBoth(turn + 1));
-        item(r, "Both screens: back to normal", () -> turnBoth(0));
-        if (Link.started) item(m, "Type here from the " + Hub.name(Hub.other(which())) + " screen", () -> typing.ask(true));
-        item(m, "Larger text", () -> setPageWidth(pageWidth * 9 / 10));
-        item(m, "Smaller text", () -> setPageWidth(pageWidth * 10 / 9));
-        item(m, "Reload", this::reload);
+        Choices m = new Choices(this, anchor);
+        m.add("Move tab to other screen", () -> sendToOther(tab(), true));
+        m.add("Swap screens", () -> Hub.swap(this));
+        m.add("Rotate…", () -> showRotate(anchor));
+        if (Link.started) m.add("Type here from the other screen", () -> typing.ask(true));
+        m.add("Larger text", () -> setPageWidth(pageWidth * 9 / 10));
+        m.add("Smaller text", () -> setPageWidth(pageWidth * 10 / 9));
+        m.add("Reload", this::reload);
         boolean limited = Limited.is(tab());
-        item(m, limited ? "Full view on this screen" : "Limited view on this screen", () -> useWay(limited ? "" : Check.LIMITED));
-        item(m, "Another app on this screen…", () -> Apps.pick(this));
+        m.add(limited ? "Full view on this screen" : "Limited view on this screen", () -> useWay(limited ? "" : Check.LIMITED));
+        m.add("Another app on this screen…", () -> Apps.pick(this));
         if (!Link.started)
-            item(m, "Bring Logos Duo back to the " + Hub.name(Hub.other(which())) + " screen", () -> { if (!Hub.open(this, Hub.other(which()))) toast("No second screen found"); });
-        item(m, "Books won't open? Check this screen", () -> Check.start(this));
-        item(m, "Check for updates", () -> Updater.check(this, true));
-        item(m, "Controls and help", this::showHelp);
-        item(m, "Close both screens", () -> {
+            m.add("Bring Logos Duo back to the other screen", () -> { if (!Hub.open(this, Hub.other(which()))) toast("No second screen found"); });
+        m.add("Books won't open? Check this screen", () -> Check.start(this));
+        m.add("Check for updates", () -> Updater.check(this, true));
+        m.add("Controls and help", this::showHelp);
+        m.add("Close both screens", () -> {
             Link.send("close");
             finishAndRemoveTask();
         });
         m.show();
     }
 
-    private static void item(PopupMenu m, String text, Runnable r) { item(m.getMenu(), text, r); }
+    /** The same menu, drawn by the app, so that it is turned like the rest. */
+    void showSheet(Choices m) {
+        hideSheet();
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, dp(8), 0, dp(8));
+        for (int i = 0; i < m.names.size(); i++) {
+            Runnable r = m.runs.get(i);
+            TextView v = label(m.names.get(i), 0xFF1B2433);
+            v.setTextSize(16);
+            v.setGravity(Gravity.CENTER_VERTICAL);
+            v.setPadding(dp(16), 0, dp(16), 0);
+            v.setFocusable(true);
+            v.setOnClickListener(q -> { hideSheet(); r.run(); });
+            list.addView(v, new LinearLayout.LayoutParams(-1, dp(46)));
+        }
+        ScrollView scroll = new ScrollView(this);
+        GradientDrawable paper = new GradientDrawable();
+        paper.setColor(Color.WHITE);
+        paper.setCornerRadius(dp(8));
+        scroll.setBackground(paper);
+        scroll.addView(list);
+        FrameLayout shade = new FrameLayout(this);
+        shade.setBackgroundColor(0x55000000);
+        shade.setOnClickListener(q -> hideSheet());
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        lp.setMargins(dp(8), dp(44), dp(8), dp(8));
+        shade.addView(scroll, lp);
+        frame.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+        sheet = shade;
+    }
 
-    private static void item(Menu m, String text, Runnable r) {
-        m.add(text).setOnMenuItemClickListener(q -> { r.run(); return true; });
+    private void hideSheet() {
+        if (sheet != null) frame.removeView(sheet);
+        sheet = null;
     }
 
     // -------------------------------------------------------------- rotation
 
-    private void turnBoth(int quarters) {
-        setTurn(quarters);
-        android.os.Bundle b = Link.say("turn");
-        b.putInt("quarters", quarters);
+    /** Both screens always turn together. */
+    private void showRotate(View anchor) {
+        boolean auto = held.on();
+        new Choices(this, anchor)
+                .add("Auto Rotate: " + (auto ? "On" : "Off"), () -> {
+                    if (!held.possible()) { toast("This device cannot tell how it is held. Use Manual rotate."); return; }
+                    setAuto(!auto);
+                    toast(auto ? "Auto Rotate is off: both screens stay as they are now" : "Auto Rotate is on: both screens turn when you turn the device");
+                })
+                .add("Fix rotation", this::fixRotation)
+                .add("Manual rotate…", this::showManual)
+                .show();
+    }
+
+    private void setAuto(boolean on) {
+        tell("auto", on);
+        held.set(on);
+    }
+
+    /** Both screens do this, each in its own process. */
+    private void tell(String what, boolean on) {
+        android.os.Bundle b = Link.say(what);
+        b.putBoolean("on", on);
         Link.send(b);
     }
 
-    void setTurn(int quarters) {
-        Display d = getWindowManager().getDefaultDisplay();
-        if (turn == 0) base = d.getRotation();
-        turn = quarters % 4;
-        Hub.prefs(this).edit().putInt("turn" + which(), turn).putInt("base" + which(), base).apply();
+    void auto(boolean on) {
+        if (held.on() != on) held.set(on);
+        Hub.sendState();
+    }
+
+    boolean auto() { return held.on(); }
+
+    void turnBoth(int quarters, boolean again) {
+        tellTurn(quarters, again);
+        setTurn(quarters, again);
+    }
+
+    private void tellTurn(int quarters, boolean again) {
+        android.os.Bundle b = Link.say("turn");
+        b.putInt("quarters", quarters);
+        b.putBoolean("again", again);
+        Link.send(b);
+    }
+
+    /** The top screen's word goes, should the other one ever be turned differently. */
+    void sameTurn() {
+        if (Link.turn != turn && SystemClock.uptimeMillis() - turnedAt > 1500) tellTurn(turn, false);
+    }
+
+    /**
+     * Turns both screens to how the device is held, from scratch. When that cannot be told, or it was still wrong, the
+     * device has to be put down once to show what normal is. After that there is only Android left to doubt.
+     */
+    private void fixRotation() {
+        long now = SystemClock.elapsedRealtime();
+        int step = fixes = now - fixedAt < 180000 ? (fixes + 1) % 3 : 0;
+        fixedAt = now;
+        if (step == 2) {
+            boolean own = !pictureOnly();
+            tell("picture", own);
+            setPictureOnly(own);
+            toast("The screens are turned in another way now. Still wrong? Use Manual rotate.");
+            return;
+        }
+        held.look(side -> {
+            if (side == Held.NONE) {
+                turnBoth(0, true);
+                toast("This device cannot tell how it is held, so both screens are back to normal");
+                return;
+            }
+            int want = held.turnFor(side);
+            if (step == 1 || want < 0) { putDown(); return; }
+            turnBoth(want, true);
+            toast("Both screens now match how you hold the device. Still wrong? Choose Fix rotation again.");
+        });
+    }
+
+    private void putDown() {
+        fixes = 0; // cancelled, it asks for the same thing again
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER);
+        row.addView(big("Cancel", "Cancel", this::hidePanel));
+        row.addView(big("Done", "Done", () -> {
+            hidePanel();
+            fixes = 1;
+            fixedAt = SystemClock.elapsedRealtime();
+            turnBoth(0, true);
+            held.forget();
+            Hub.sendNormal(-1, true);
+            toast("Fixed. Now pick it up the normal way.");
+        }));
+        showPanel("Put the device down on a table, the normal way: top screen at the top, bottom screen towards you.\n\nThen tap Done.", row);
+    }
+
+    private void showManual() {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER);
+        row.addView(big("←", "Turn both screens left", () -> manualTurn(-1)));
+        row.addView(big("Done", "Done", this::hidePanel));
+        row.addView(big("→", "Turn both screens right", () -> manualTurn(1)));
+        showPanel("Turn both screens with ← and →, here or on the D-pad."
+                + (held.on() ? "\nThis switches Auto Rotate off." : ""), row);
+        manual = true;
+        Hub.sendState();
+    }
+
+    private void manualTurn(int by) {
+        long now = SystemClock.uptimeMillis();
+        if (now - manualAt < 120) return; // the D-pad may arrive both as a key and as an axis
+        manualAt = now;
+        if (held.on()) setAuto(false);
+        turnBoth((turn + by + 4) % 4, false);
+    }
+
+    /** While Manual rotate is open on either screen, the buttons work it. */
+    private boolean manualKey(KeyEvent e) {
+        if (!manual && !Link.manual) return false;
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0;
+        switch (e.getKeyCode()) {
+            case KeyEvent.KEYCODE_DPAD_LEFT: if (down) manualTurn(-1); return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: if (down) manualTurn(1); return true;
+            case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_DPAD_DOWN: return true;
+            case KeyEvent.KEYCODE_BUTTON_A: case KeyEvent.KEYCODE_BUTTON_B: case KeyEvent.KEYCODE_BACK:
+            case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_DPAD_CENTER:
+                if (e.getAction() == KeyEvent.ACTION_UP) { if (manual) hidePanel(); else Link.send("manualEnd"); }
+                return true;
+        }
+        return false;
+    }
+
+    /** A message with buttons in the middle of the screen. It is part of the picture, so it turns along. */
+    private void showPanel(String text, View buttons) {
+        hidePanel();
+        TextView v = label(text, 0xFF1B2433);
+        v.setSingleLine(false);
+        v.setTextSize(16);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(20), dp(18), dp(20), dp(14));
+        GradientDrawable paper = new GradientDrawable();
+        paper.setColor(Color.WHITE);
+        paper.setCornerRadius(dp(12));
+        card.setBackground(paper);
+        card.setClickable(true);
+        card.addView(v, new LinearLayout.LayoutParams(dp(300), -2));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(300), -2);
+        lp.topMargin = dp(14);
+        card.addView(buttons, lp);
+        FrameLayout shade = new FrameLayout(this);
+        shade.setBackgroundColor(0x55000000);
+        shade.setClickable(true);
+        shade.addView(card, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        frame.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+        panel = shade;
+    }
+
+    void hidePanel() {
+        if (panel != null) frame.removeView(panel);
+        panel = null;
+        if (!manual) return;
+        manual = false;
+        Hub.sendState();
+    }
+
+    private TextView big(String text, String description, Runnable r) {
+        TextView v = label(text, 0xFF1B2433);
+        v.setTextSize(text.length() == 1 ? 30 : 16);
+        v.setContentDescription(description);
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(0xFFE9E4D8);
+        shape.setCornerRadius(dp(10));
+        v.setBackground(shape);
+        v.setOnClickListener(q -> r.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(88), dp(56));
+        lp.setMargins(dp(5), 0, dp(5), 0);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    int turn() { return turn; }
+
+    /** Which side the sensor should call the upper one while the device is held normally, going by Android's rules. */
+    int normalSide() { return (4 - base) % 4; }
+
+    void learnNormal(int side, boolean again) { held.learn(side, again); }
+
+    int normal() { return held.normal(); }
+
+    /** Again: also when it is turned like that already, and forgetting what Android refused before. */
+    void setTurn(int quarters, boolean again) {
+        if (quarters == turn && !again) return;
+        turnedAt = SystemClock.uptimeMillis();
+        turn = quarters;
+        triedOther = false;
+        if (again) java.util.Arrays.fill(refuses, false);
+        Hub.prefs(this).edit().putInt("turn" + which(), turn).putInt("base" + which(), base).putBoolean("wide" + which(), wide).apply();
+        hideSheet();
+        applyTurn();
+        refreshBar();
+        Hub.sendState();
+        Hub.arrange();
+    }
+
+    /** For a device on which Android says that it turned the display, but did not. */
+    private boolean pictureOnly() { return Hub.prefs(this).getBoolean("pictureOnly", false); }
+
+    void setPictureOnly(boolean on) {
+        Hub.prefs(this).edit().putBoolean("pictureOnly", on).apply();
+        java.util.Arrays.fill(refuses, false);
+        triedOther = false;
         applyTurn();
     }
 
-    /** Lets Android turn the display, so the keyboard and menus turn too. If it will not, turns the picture instead. */
-    private void applyTurn() {
+    /**
+     * Android is asked to turn the display, so that its keyboard and messages turn too. Until it has, and wherever it
+     * will not, the app turns the picture by whatever is missing.
+     */
+    void applyTurn() {
         ui.removeCallbacks(checkTurn);
-        flipped = false;
         waited = 0;
-        if (turn == 0 || Hub.prefs(this).getBoolean("fixed" + which() + turn, false)) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-            turner.turn(turn);
-            return;
-        }
-        setRequestedOrientation(orientation(base + turn));
-        ui.postDelayed(checkTurn, 600);
+        boolean ask = !refuses[turn];
+        int to = pictureOnly() ? 0 : turn; // then Android only has to keep the display as it is
+        setRequestedOrientation(ask ? orientation(base + to + ((to % 2 == 1 ? flipped : reversed) ? 2 : 0))
+                : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        fitPicture();
+        fitSoon();
+        if (ask && !pictureOnly()) ui.postDelayed(checkTurn, 900);
+        asked = ask && !pictureOnly() && turn != 0;
     }
 
-    private final Runnable checkTurn = () -> {
-        int got = (getWindowManager().getDefaultDisplay().getRotation() - base + 4) % 4;
-        if (got == turn) {
-            turner.turn(0);
-        } else if (++waited < 5) {
-            ui.postDelayed(this.checkTurn, 600);
-        } else if (!flipped && turn % 2 == 1 && got == (turn + 2) % 4) {
-            flipped = true; // this display counts the other way round
-            waited = 0;
-            setRequestedOrientation(orientation(base + turn + 2));
-            ui.postDelayed(this.checkTurn, 600);
-        } else {
-            Hub.prefs(this).edit().putBoolean("fixed" + which() + turn, true).apply();
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-            turner.turn(turn);
+    /** Half a turn leaves the window's shape as it was, and Android's word of it can come before the turn itself. */
+    private final Runnable fitAgain = new Runnable() {
+        @Override public void run() {
+            fitPicture();
+            if (++fits < 10) ui.postDelayed(this, 300);
         }
+    };
+
+    private void fitSoon() {
+        fits = 0;
+        ui.removeCallbacks(fitAgain);
+        ui.post(fitAgain);
+    }
+
+    private void fitPicture() {
+        int q = pictureOnly() ? turn : (turn - got() + 4) % 4;
+        if (sheet != null && q == 0) hideSheet();
+        turner.turn(q);
+    }
+
+    /** How far Android has turned the display. A quarter counts once the window has changed its shape as well. */
+    private int got() {
+        int q = (getWindowManager().getDefaultDisplay().getRotation() - base + 4) % 4, w = turner.getWidth(), h = turner.getHeight();
+        return q % 2 == 1 && w > 0 && (w >= h) == wide ? 0 : q;
+    }
+
+    private final DisplayManager.DisplayListener displays = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int id) { }
+        @Override public void onDisplayRemoved(int id) { }
+        @Override public void onDisplayChanged(int id) { if (id == displayId()) { fitPicture(); fitSoon(); } }
+    };
+
+    private final Runnable checkTurn = () -> {
+        int got = got();
+        if (got == turn) return;
+        if (!triedOther && turn % 2 == 1 && got == (turn + 2) % 4) {
+            triedOther = true;
+            flipped = !flipped;
+            Hub.prefs(this).edit().putBoolean("flipped" + which(), flipped).apply();
+            applyTurn();
+        } else if (!triedOther && turn == 0 && got == 2 && waited > 2) { // "landscape" is the other way up here
+            triedOther = true;
+            reversed = !reversed;
+            Hub.prefs(this).edit().putBoolean("reversed" + which(), reversed).apply();
+            applyTurn();
+        } else if (++waited < 4) {
+            ui.postDelayed(this.checkTurn, 500);
+        } else {
+            refused();
+        }
+    };
+
+    private void refused() {
+        refuses[turn] = true;
+        applyTurn();
+    }
+
+    /** Some devices leave the display as it is and put the app in a narrow frame on it instead. */
+    private final Runnable checkFrame = () -> {
+        int q = (getWindowManager().getDefaultDisplay().getRotation() - base + 4) % 4;
+        if (asked && q == 0 && turn % 2 == 1 && (turner.getWidth() >= turner.getHeight()) != wide) refused();
     };
 
     private int orientation(int rotation) {
@@ -827,20 +1172,16 @@ abstract class PaneActivity extends Activity {
 
     private void showHelp() {
         new AlertDialog.Builder(this).setTitle("Logos Duo " + Updater.installedName(this))
-                .setMessage("+  opens a new tab on this screen.\n"
-                        + "↓ / ↑  opens this page on the other screen too. Hold a tab to move it.\n"
-                        + "Link  keeps both screens on the same verse. The screen you touch leads.\n\n"
-                        + "In the Library, tap anywhere on a book to open it.\n"
-                        + "⋮  has Rotate, for holding the Thor like a book, and Another app on this screen.\n"
-                        + "⋮  also switches this screen between Logos' full view and limited view, which shows books as plain text. "
-                        + "If a book does not appear, the app offers that switch.\n\n"
-                        + "If no keyboard comes up for a text box, the other screen shows a line to type in. "
-                        + "⋮, Type here from the other screen, opens it too.\n\n"
-                        + "Left stick scrolls the top screen, right stick the bottom.\n"
-                        + "L1 / R1 change tabs on top, L2 / R2 on the bottom.\n\n"
-                        + "Sign in once, on either screen, with your Logos email and password. The other screen follows. "
-                        + "Google does not allow its sign-in inside apps like this one.\n\n"
-                        + "The regular Logos app keeps its own sign-in, because Android does not let apps share one.")
+                .setMessage(android.text.Html.fromHtml("<b>1. Sign in once</b><br>Use your Logos email and password on either screen. The other screen follows. Google does not allow its sign-in button inside apps like this one.<br><br>"
+                        + "<b>2. Open a book</b><br>+ opens a new tab on that screen: Library, Bible, Search and more. In the Library, tap anywhere on a book.<br><br>"
+                        + "<b>3. Tabs</b><br>Every tab stays in the dark bar at the top of its screen. Tap a tab to go back to it, ✕ closes it. Swipe the bar sideways to see more tabs. Hold a tab to move it to the other screen.<br><br>"
+                        + "<b>4. The arrow: this page on the other screen too</b><br>The arrow opens this page on the other screen, in a new tab. Nothing is removed there: the page you had is still in that screen's dark bar. Tap its tab, or close the new one with ✕, to go back.<br><br>"
+                        + "<b>5. Link and lock</b><br>With both off, each screen scrolls by itself. Turning one on turns the other off.<br>Link on: both screens show the same verse, for example in two different Bibles.<br>🔒 Locked: both screens read like one long page. The bottom screen goes on where the top one ends, and they move together, whichever one you scroll. Tap 🔒 to unlock.<br>For one book across both screens, tap the arrow first and then the lock. A line that is cut off at the end of one screen shows again on the other. Books without Bible verses in common stay separate.<br><br>"
+                        + "<b>6. Turn the screens</b><br>Turn the device, and both screens turn with it. ↻ has three choices:<br>Auto Rotate: On or Off.<br>Fix rotation, if the picture is the wrong way: it matches both screens to how you hold the device. If that does not help, choose it again and put the device down on a table when it asks.<br>Manual rotate: turn both screens with ← and →, on the screen or on the D-pad.<br>While locked, the left screen comes first when sideways, otherwise the upper one.<br><br>"
+                        + "<b>7. More, in ⋮</b><br>Larger and smaller text, Swap screens, and Another app on this screen.<br>Limited view shows books as plain text on that screen, Full view changes it back. If a book does not appear, the app offers that switch.<br><br>"
+                        + "<b>8. Typing</b><br>If no keyboard comes up for a text box, the other screen shows a line to type in. ⋮, Type here from the other screen, opens it too.<br><br>"
+                        + "<b>9. Buttons</b><br>Left stick scrolls the top (or left) screen, right stick the other one. L1 and R1 change tabs on the top screen, L2 and R2 on the bottom one.<br><br>"
+                        + "<b>10. Updates and privacy</b><br>The app offers new versions when it opens, or in ⋮, Check for updates. It collects nothing and does not track you.<br>It is an unofficial app. The regular Logos app keeps its own sign-in, because Android does not let apps share one.", 0))
                 .setPositiveButton("OK", null).show();
     }
 
@@ -913,10 +1254,17 @@ abstract class PaneActivity extends Activity {
 
     FrameLayout stage() { return stage; }
 
+    /** For looking into a problem with a cable: adb shell dumpsys activity app.logosduo */
+    @Override public void dump(String prefix, java.io.FileDescriptor fd, java.io.PrintWriter out, String[] args) {
+        super.dump(prefix, fd, out, args);
+        out.println(prefix + "Logos Duo " + Hub.name(which()) + ": " + facts());
+    }
+
     String facts() {
         int live = 0;
         for (Tab t : tabs) if (t.web != null) live++;
-        return "tabs " + tabs.size() + " (" + live + " loaded), page width " + cssWidth() + ", turned " + turn
+        return "tabs " + tabs.size() + " (" + live + " loaded), page width " + cssWidth() + ", turned " + turn + " (Android " + got() + " from " + base
+                + ", picture " + turner.quarters() + (flipped ? ", other way round" : "") + (pictureOnly() ? ", picture only" : "") + (held.on() ? ", auto" : "") + (reversed ? ", reversed" : "") + ")"
                 + ", own process" + (Link.up() ? ", in touch with the other screen" : ", no answer from the other screen");
     }
 
@@ -934,39 +1282,116 @@ abstract class PaneActivity extends Activity {
         for (Tab t : tabs) if (t.web != null) applyWidth(t.web);
     }
 
-    /** The other screen went to a verse. */
-    void goToVerse(String ref) {
-        long now = SystemClock.uptimeMillis();
-        if (now - sentAt > 4000) lately.clear();
-        sentAt = now;
-        String to = JSONObject.quote(ref);
-        lately.remove(to);
-        follow(ref, 1);
-        if (!lately.isEmpty()) settle(ref, 3);
-        lately.add(to);
+    private void readTogether(int mode) {
+        Hub.setMode(this, mode);
+        if (mode != Hub.APART) lineUp(4);
     }
 
     /**
-     * Logos drops a verse that arrives while it is still on its way to the one before, so look again and repeat it.
-     * The box can show the new verse first and fall back later: one good look is not enough.
+     * The screens were just linked or locked here: brings the other one to its place right away. While locked that is
+     * where this one's text ends (or begins). A
+     * book at its title page has no verse, so that one goes to the last place instead. The box that shows the verse is
+     * also empty for a moment on the way to one.
      */
-    private void settle(String ref, int looks) {
+    private void lineUp(int looks) {
         WebView w = tab().web;
+        if (w == null) return;
+        stopFollowing();
         int mine = chase;
-        ui.postDelayed(() -> {
-            if (mine != chase || w == null || tab().web != w) return;
-            w.evaluateJavascript(CURRENT_VERSE, is -> {
-                if (mine != chase) return;
-                if (lately.contains(is) && !JSONObject.quote(ref).equals(is)) follow(ref, 1);
-                if (looks > 1) settle(ref, looks - 1);
+        w.evaluateJavascript(CURRENT_VERSE, v -> {
+            if (mine != chase || !Hub.together(this) || v == null || v.equals("null")) return; // or no book here
+            if (v.equals("\"\"") && looks > 1) {
+                ui.postDelayed(() -> { if (mine == chase && tab().web == w) lineUp(looks - 1); }, 500);
+                return;
+            }
+            if (v.equals("\"\"") && Hub.verse != null) { goToPlace(Hub.placeOf(Hub.verse)); return; }
+            // While linked, the page answers "no" and the verse in the box is all that counts.
+            w.evaluateJavascript("window.__duoPages?__duoPages.tell():'no'", told -> {
+                if (mine != chase || "\"ok\"".equals(told)) return; // the page will say where it is
+                if ("\"wait\"".equals(told) && looks > 1)
+                    ui.postDelayed(() -> { if (mine == chase && tab().web == w) lineUp(looks - 1); }, 700);
+                else if (!v.equals("\"\"")) try { Hub.placeChanged(this, Hub.placeOf(new JSONArray("[" + v + "]").getString(0))); }
+                catch (JSONException x) { throw new IllegalStateException(x); }
             });
-        }, 1200);
+        });
     }
 
-    private void follow(String ref, int tries) {
+    /** What the page of a book reports, see pages.js. */
+    private void heard(Tab t, String message) {
+        if (t != tab()) return;
+        if (message.startsWith("~")) { // for every picture while the book moves
+            if (Hub.leader == which() && Hub.locked(this) && !following) Hub.glide(message.substring(1));
+            return;
+        }
+        try {
+            JSONObject o = new JSONObject(message);
+            if (o.has("ready")) t.exact = true;
+            if (!Hub.together(this)) return;
+            boolean leads = Hub.leader == which();
+            if (o.has("ready")) {
+                if (following) return; // it is being brought to its place already
+                if (leads && !follow && (o.optBoolean("sent") || Hub.place == null)) lineUp(4);
+                else if (Hub.place != null) { follow = false; goToPlace(Hub.place); }
+            } else if (o.has("resized")) {
+                if (keyboard) return; // until it is gone
+                if (leads) { if (Hub.locked(this)) lineUp(1); }
+                else if (Hub.place != null) goToPlace(Hub.place);
+            } else if (!following && Hub.locked(this)) Hub.placeChanged(this, o.toString());
+        } catch (JSONException x) { /* not from pages.js after all */ }
+    }
+
+    /** The other screen is being scrolled. When this one is behind, only the latest position counts. */
+    void glide(String to) {
+        gliding = to;
+        long now = SystemClock.uptimeMillis();
+        WebView w = tab().web;
+        if (w == null || now < glideBusy) return;
+        glideBusy = now + 500; // or until it answers
+        gliding = null;
+        w.evaluateJavascript("window.__duoPages&&__duoPages.glide(" + to + ")", x -> {
+            glideBusy = 0;
+            if (gliding != null) glide(gliding);
+        });
+    }
+
+    /** Tells the page whether it is the first or the second one of two, shows the same verse as the other, or is by itself. */
+    void pair() {
+        WebView w = tab().web;
+        if (w != null) w.evaluateJavascript("window.__duoPages&&(" + side() + ")", null);
+    }
+
+    private String side() {
+        return "__duoPages.side='" + (!Hub.together(this) ? "" : Hub.linked(this) ? "same" : Hub.crossed == (which() == Hub.BOTTOM) ? "first" : "second") + "'";
+    }
+
+    /** Puts this screen's book where the other one's text ends or begins. */
+    void goToPlace(String place) {
         stopFollowing();
-        following = true;
-        bringToVerse(ref, tries, 40);
+        try {
+            JSONObject o = new JSONObject(place);
+            boolean exact = o.optBoolean("exact");
+            following = exact;
+            toPlace(o.toString(), exact ? o.optString("label") : null, 40, 0);
+        } catch (JSONException x) { throw new IllegalStateException(x); }
+    }
+
+    /**
+     * Waits for a book that is still opening. A verse that is not loaded there yet goes through Logos' own box, once,
+     * and then the place is tried again. With no verse this is only a step on the way: one try.
+     */
+    private void toPlace(String place, String verse, int patience, int sent) {
+        WebView w = tab().web;
+        if (w == null) { following = false; return; }
+        int mine = chase;
+        w.evaluateJavascript("window.__duoPages?__duoPages.go(" + place + "):document.readyState=='complete'?'no':'wait'", is -> {
+            if (mine != chase || verse == null) return;
+            boolean ask = "\"verse\"".equals(is), wait = "\"wait\"".equals(is) || "null".equals(is);
+            if ((!ask && !wait) || patience == 0 || sent > 5) { following = false; return; }
+            if (ask && sent == 0) bringToVerse(verse, 6, 40);
+            ui.postDelayed(() -> {
+                if (mine == chase && tab().web == w) toPlace(place, verse, patience - 1, ask ? sent + 1 : sent);
+            }, ask ? 900 : 500);
+        });
     }
 
     /** Waits for a book that is still opening, then sends it to the verse until it responds. */
@@ -981,7 +1406,7 @@ abstract class PaneActivity extends Activity {
                 ui.postDelayed(retry, 500);
                 return;
             }
-            if (was.equals(JSONObject.quote(ref)) || tries <= 1) { following = false; return; }
+            if (was.equals(JSONObject.quote(ref)) || tries <= 1) return;
             retry = () -> {
                 if (tab().web != w) return;
                 w.evaluateJavascript(CURRENT_VERSE, is -> {
@@ -1014,13 +1439,15 @@ abstract class PaneActivity extends Activity {
                         return;
                     }
                     if (follow && r.isEmpty() && w.getProgress() < 100) return;
-                    if (follow || r.startsWith("blank|") || (following && r.startsWith("loaded|"))) {
+                    if (follow || r.startsWith("blank|")) {
                         follow = false;
                         stopFollowing();
-                        if (Hub.verse != null && Hub.linked(PaneActivity.this)) follow(Hub.verse, 6);
-                    } else if (r.startsWith("moved|")) {
-                        if (following) stopFollowing(); // it arrived; that is not the user moving
-                        else Hub.verseChanged(PaneActivity.this, r.substring(6));
+                        if (!Hub.together(PaneActivity.this)) return;
+                        if (Hub.place != null) goToPlace(Hub.place);
+                        else if (Hub.verse != null) goToPlace(Hub.placeOf(Hub.verse));
+                    } else if (r.startsWith("moved|") && !following) { // else it arrived; that is not the user moving
+                        Hub.verseChanged(PaneActivity.this, r.substring(6));
+                        if (Hub.linked(PaneActivity.this) || (Hub.locked(PaneActivity.this) && !tab().exact)) Hub.placeChanged(PaneActivity.this, Hub.placeOf(r.substring(6)));
                     }
                 } catch (JSONException ignored) { /* page was mid-load */ }
             });
@@ -1059,6 +1486,7 @@ abstract class PaneActivity extends Activity {
             t.failed = null;
             t.fault = null;
             if (t == tab()) { waitFor = null; typing.end(); }
+            t.exact = false;
             logosCheck(v, url);
             if (url.startsWith("https://auth.faithlife.com/")) t.auth = true;
             if (url.startsWith("https://accounts.google.com/"))
@@ -1068,7 +1496,7 @@ abstract class PaneActivity extends Activity {
         /** Harmless to repeat on the same page. */
         private void prepare(WebView v, String url) {
             if (isApp(url)) v.evaluateJavascript((t.log == null ? "" : Check.WATCH) + (t.way.equals(Check.PLAIN) ? "" : WHOLE_BOOKS)
-                    + (t.way.equals(Check.FRESH) ? FRESH_PAGE : "") + BOOK_ROWS + TOUCHED, null);
+                    + (t.way.equals(Check.FRESH) ? FRESH_PAGE : "") + BOOK_ROWS + TOUCHED + pages() + side(), null);
         }
 
         @Override public void onPageCommitVisible(WebView v, String url) {
@@ -1139,6 +1567,7 @@ abstract class PaneActivity extends Activity {
         }
 
         @Override public boolean onConsoleMessage(ConsoleMessage m) {
+            if (m.message().startsWith("duo-pages ")) { heard(t, m.message().substring(10)); return true; }
             if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
                 if (t.log != null) Check.note(t, m.message());
                 if (ENGINE.matcher(m.message()).find()) t.fault = m.message().replaceFirst("^Uncaught ", "").split("\n", 2)[0];
@@ -1183,6 +1612,7 @@ abstract class PaneActivity extends Activity {
 
     /** Buttons reach whichever screen has focus, so each one names the screen it works on. */
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if (manualKey(e)) return true;
         int code = e.getKeyCode(), pane, step;
         switch (code) {
             case KeyEvent.KEYCODE_BUTTON_L1: pane = Hub.TOP; step = -1; break;
@@ -1205,6 +1635,7 @@ abstract class PaneActivity extends Activity {
             if (now - lastTrigger < 250) return;
             lastTrigger = now;
         }
+        if (Hub.crossed) pane = Hub.other(pane);
         if (pane == which()) { stepTab(step); return; }
         android.os.Bundle b = Link.say("step");
         b.putInt("by", step);
@@ -1215,6 +1646,7 @@ abstract class PaneActivity extends Activity {
 
     private void wheel(int pane, float amount) {
         if (amount == 0) return;
+        if (Hub.crossed) pane = Hub.other(pane);
         if (pane == which()) { wheel(amount); return; }
         android.os.Bundle b = Link.say("wheel");
         b.putFloat("by", amount);
@@ -1233,6 +1665,13 @@ abstract class PaneActivity extends Activity {
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
         if (e.isFromSource(InputDevice.SOURCE_JOYSTICK) && e.getAction() == MotionEvent.ACTION_MOVE) {
             trigger(e);
+            int side = Math.round(e.getAxisValue(MotionEvent.AXIS_HAT_X));
+            if (manual || Link.manual) {
+                if (side != 0 && side != hat) manualTurn(side);
+                hat = side;
+                return true;
+            }
+            hat = side;
             stickLeft = dead(e.getAxisValue(MotionEvent.AXIS_Y));
             stickRight = dead(e.getAxisValue(MotionEvent.AXIS_RZ));
             if (!scrolling && (stickLeft != 0 || stickRight != 0)) {

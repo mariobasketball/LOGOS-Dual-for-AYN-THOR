@@ -12,6 +12,8 @@ final class Turner extends ViewGroup {
 
     boolean turned() { return quarters != 0; }
 
+    int quarters() { return quarters; }
+
     void turn(int q) {
         if (quarters == q) return;
         quarters = q;

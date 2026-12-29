@@ -25,8 +25,9 @@ final class Link {
     private static volatile Messenger there;
 
     // What the other screen last said about itself.
-    static boolean open, started, lent, keyboard;
+    static boolean open, started, lent, keyboard, manual;
     static long stopped;
+    static int turn;
 
     private Link() {}
 
@@ -58,7 +59,7 @@ final class Link {
                     b.linkToDeath(() -> ui.post(() -> {
                         if (there == null || there.getBinder() != b) return;
                         there = null;
-                        open = started = lent = keyboard = false;
+                        open = started = lent = keyboard = manual = false;
                         if (Hub.pane != null) { Hub.pane.typing.hide(); Hub.pane.typing.ended(false); }
                     }), 0);
                 } catch (RemoteException e) {
