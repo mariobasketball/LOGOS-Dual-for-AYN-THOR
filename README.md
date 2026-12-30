@@ -1,6 +1,6 @@
 # Logos Duo
 
-**[Download the app](https://github.com/mariobasketball/LOGOS-Dual-for-AYN-THOR/raw/main/LogosDuo-Beta-1.0.6.apk)** (Android, a small `.apk` file).
+**[Download the app](https://github.com/mariobasketball/LOGOS-Dual-for-AYN-THOR/raw/main/LogosDuo-Beta-1.0.7.apk)** (Android, a small `.apk` file).
 Then see [Install](#install-on-the-thor), [Use](#use) or [What's in this project](#whats-in-this-project).
 
 This is a simple app made specifically for LOGOS Bible Software users with AYN THOR or similar devices.
@@ -33,10 +33,10 @@ The same steps are in the app: **⋮ > Controls and help**.
 3. **Tabs.** Every tab stays in the dark bar at the top of its screen. Tap a tab to go back to it; **✕** closes it. Swipe the bar sideways to see
    more tabs. Hold a tab to move it to the other screen. Tabs, books and places are remembered when you close the app.
 4. **The arrow** (↓ or ↑, or sideways → or ←) opens this page on the other screen, in a new tab. Nothing is removed there: the page you had is still in
-   that screen's dark bar. The arrow is now **↩** on both screens. Tap it to bring back what each screen had, even after you opened other books in the
+   that screen's dark bar. The arrow is now a gold **↩** on both screens. Tap it to bring back what each screen had, even after you opened other books in the
    meantime. Those stay in the dark bar, and Link and the lock go back to how they were too. To send another page while ↩ shows: **⋮**, then
    **Open this on the other screen**.
-5. **The chain and the lock.** Two switches, each with a job of its own. The app starts with both off.
+5. **The chain and the lock.** Two switches, each with a job of its own. Gold means on. The app starts with both off.
    - **The lock is for scrolling.** 🔓 Unlocked: each screen scrolls by itself. 🔒 Locked: both scroll together, whichever one you move.
    - **The chain (Link) is for verses.** While it is whole, a verse you go to on one screen, typed or tapped, opens on the other one too. Broken: each
      screen keeps its own place.
@@ -51,7 +51,10 @@ The same steps are in the app: **⋮ > Controls and help**.
    - **Manual rotate:** turn both screens with ← and →, on the screen or on the D-pad.
    - While locked, the left screen comes first when sideways, otherwise the upper one. If the device itself refuses to turn, the app turns its own
      picture; Android's keyboard and messages then stay as they were.
-7. **More, in ⋮:** larger and smaller text for this screen, swap screens, another app on this screen, check for updates, help.
+7. **Dark mode: ⋮ > Dark mode.** It turns both screens dark at once, books included, and stays on until you switch it off. Pictures and covers keep
+   their colors, and the words of Christ stay red.
+8. **More, in ⋮:** text size for this screen (− and +), swap screens, another app on this screen, check for updates, help. In every menu the D-pad
+   and A choose, and B closes it.
 
 | Button | What it does |
 |---|---|
@@ -72,10 +75,10 @@ of them work. The result stays on the device.
 
 ## Privacy
 
-Logos Duo collects nothing and has no tracking of its own. It blocks the tracking, advertising and
+Logos Duo collects nothing, tracks no one and sets no cookies of its own. It blocks the tracking, advertising and
 usage-reporting services that Logos' website normally loads, and web-viewer statistics to Google.
-What still connects: Logos itself (including its sign-in cookie, which is what keeps you signed in; the app copies it
-between the two screens, on the device only, so that one sign-in covers both),
+What still connects: Logos itself (its pages keep you signed in with Logos' own sign-in cookie, and remember a few settings the same way;
+the app copies the sign-in between the two screens, on the device only, so that one sign-in covers both),
 Google's "not a robot" check on the Logos sign-in page, and Hugging Face for the update check, which
 sends no name or device details. What you type is not kept by the app. The list of your apps is only shown on screen and never leaves the device.
 The same goes for the motion sensor, which is only read to turn the screens (**Auto Rotate** and **Fix rotation**).
@@ -97,7 +100,7 @@ To use the app you only need the `.apk` file. Everything else is the source code
 
 | File or folder | What it is |
 |---|---|
-| `LogosDuo-Beta-1.0.6.apk` | The app |
+| `LogosDuo-Beta-1.0.7.apk` | The app |
 | `AndroidManifest.xml` | Its name, version and permissions |
 | `src/app/logosduo` | The code, see below |
 | `res/raw/pages.js` | Runs in each book's page: keeps the two screens together, exact to the line |

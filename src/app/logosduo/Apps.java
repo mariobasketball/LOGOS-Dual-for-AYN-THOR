@@ -44,7 +44,7 @@ final class Apps {
 
     private static void show(PaneActivity a, PackageManager pm, List<App> apps) {
         int px = Math.round(a.getResources().getDisplayMetrics().density * 32);
-        ArrayAdapter<App> list = new ArrayAdapter<App>(a, android.R.layout.simple_list_item_1, apps) {
+        ArrayAdapter<App> list = new ArrayAdapter<App>(new android.view.ContextThemeWrapper(a, Look.dialog()), android.R.layout.simple_list_item_1, apps) {
             @Override public View getView(int i, View old, ViewGroup parent) {
                 TextView v = (TextView) super.getView(i, old, parent);
                 ResolveInfo r = getItem(i).info;
@@ -56,7 +56,7 @@ final class Apps {
                 return v;
             }
         };
-        new AlertDialog.Builder(a).setTitle("Use another app on the " + Hub.name(a.which()) + " screen")
+        new AlertDialog.Builder(a, Look.dialog()).setTitle("Use another app on the " + Hub.name(a.which()) + " screen")
                 .setAdapter(list, (d, i) -> open(a, apps.get(i).info))
                 .setNegativeButton("Cancel", null).show();
     }

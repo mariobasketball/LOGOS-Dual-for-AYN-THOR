@@ -1,11 +1,8 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- A broken chain: not linked -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="26dp" android:height="26dp"
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
-    <group android:rotation="-45" android:pivotX="12" android:pivotY="12">
-        <path android:pathData="M8,8 H4.6 a4,4 0 0 0 0,8 H8" android:strokeColor="#FF8D98AB" android:strokeWidth="2.1" android:strokeLineCap="round" />
-        <path android:pathData="M16,8 H19.4 a4,4 0 0 1 0,8 H16" android:strokeColor="#FF8D98AB" android:strokeWidth="2.1" android:strokeLineCap="round" />
-        <path android:pathData="M12,8.6 V5.2" android:strokeColor="#FF8D98AB" android:strokeWidth="2.1" android:strokeLineCap="round" />
-        <path android:pathData="M12,15.4 V18.8" android:strokeColor="#FF8D98AB" android:strokeWidth="2.1" android:strokeLineCap="round" />
+    <group android:pivotX="12" android:pivotY="12" android:rotation="-45">
+        <path android:pathData="M8,8 H4.6 a4,4 0 0 0 0,8 H8" android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M16,8 H19.4 a4,4 0 0 1 0,8 H16" android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M12,8.6 V5.2 M12,15.4 V18.8" android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
     </group>
 </vector>

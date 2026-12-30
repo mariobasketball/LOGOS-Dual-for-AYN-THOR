@@ -61,9 +61,6 @@ final class Typing {
         this.whose = whose;
         line = new EditText(a);
         line.setTextSize(16);
-        line.setTextColor(0xFF1B2433);
-        line.setHintTextColor(0xFF7A8294);
-        line.setBackgroundColor(0xFFF4F1EA);
         line.setGravity(Gravity.CENTER_VERTICAL);
         line.setSaveEnabled(false);
         line.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
@@ -87,6 +84,12 @@ final class Typing {
         line.setPadding(pad, 0, pad, 0);
         bar.addView(line, 1, new LinearLayout.LayoutParams(0, -1, 1));
         bar.setVisibility(View.GONE);
+    }
+
+    void paint() {
+        line.setTextColor(Look.text());
+        line.setHintTextColor(Look.soft());
+        line.setBackground(Look.round(Look.dark ? Look.key() : Look.CREAM, Look.dp(a, 10)));
     }
 
     // ------------------------------------------- the screen with the text box

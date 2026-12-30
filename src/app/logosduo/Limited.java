@@ -1,83 +1,60 @@
 package app.logosduo;
 
-import android.os.Handler;
-import android.os.Looper;
 import android.webkit.CookieManager;
 
 import java.util.ArrayDeque;
 
 /**
  * Logos' own "limited view" shows a book as plain text, without the graphics that the full view needs.
- * Logos decides which one a page gets from a cookie, at the moment the page loads. The check tries pages of
- * both kinds, so the cookie is there only while such a page loads, and pages take turns loading.
+ * Every page of Logos carries a note about which of the two to show. For the limited view the app changes that
+ * note as the page opens. Nothing is stored for it and nothing about it is sent.
  */
 final class Limited {
-    static final String COOKIE = "cookie-flag-isSinaiXDisabled";
-    private static final Handler ui = new Handler(Looper.getMainLooper());
+    /** Logos' name for the choice, if someone uses the links in Logos' own page. */
+    static final String LINK = "cookie-flag-isSinaiXDisabled";
+    static final String SCRIPT = "(function(){if(location.host!=='app.logos.com'||window.__duoPlain||document.readyState==='complete'"
+            + "||document.cookie.indexOf('" + LINK + "=')>=0)return;window.__duoPlain=1;var was=JSON.parse;"
+            // A book's panel as the limited view wants it, still at the same place. It knows the place the app remembers
+            // ("textPosition") only by its number; the rest of it brings up "Something went wrong".
+            + "function plain(s){var at={resourceId:s.resourceId},from=s.initialLocation||{},n=0,k;for(k in from){at[k]=from[k];n++}"
+            + "var q=location.pathname.indexOf(encodeURIComponent(s.resourceId))>0&&/[0-9]+$/.exec(new URLSearchParams(location.search).get('textPosition'));"
+            + "if(!n&&q)at.offset=q[0];else if(!n&&s.pendingResourceOffset!=null)at.offset=String(s.pendingResourceOffset);"
+            + "['referenceInputAnchorData','initialLocation','resourceFileInfoState','hasFetchedLicensedReverseInterlinears','historyProps',"
+            + "'pendingResourceOffset','hasLicensedReverseInterlinears','resourceInfo','loadingSuggestions'].forEach(function(x){delete s[x]});"
+            + "s.displayKind='classic';s.useSinaiX=false;s.isLoading=true;s.navigationId=2;s.pendingArticleRequest=at;s.currentPosition=[];"
+            + "s.resourceData={articles:[],articlesLoading:[],previousArticleId:null,nextArticleId:null,latestArticleId:null,resourceLength:0,"
+            + "resourceStart:0,matchedReference:null,latestJumpRequestKey:null,topPadding:0}}"
+            + "JSON.parse=function(t){var o=was.apply(this,arguments),k,s;if(o&&typeof o==='object'&&typeof t==='string'){"
+            + "if(o.featureFlags&&o.featureFlags.isSinaiXDisabled===false)o.featureFlags.isSinaiXDisabled=true;"
+            + "if(t.indexOf('\"displayKind\":\"sinaix\"')>0)for(k in o){s=o[k]&&o[k].state;if(s&&s.displayKind==='sinaix')plain(s)}}return o};"
+            + "addEventListener('load',function(){JSON.parse=was})})();";
     private static final ArrayDeque<Object[]> waiting = new ArrayDeque<>();
-    private static PaneActivity.Tab busy;
-    private static final Runnable late = () -> loaded(busy);
 
     private Limited() {}
 
     static boolean is(PaneActivity.Tab t) { return t.way.equals(Check.LIMITED); }
 
-    /** Runs "go", which loads a page of Logos in t, once t's kind of view is what Logos will see. */
-    static void load(PaneActivity a, PaneActivity.Tab t, Runnable go) {
-        boolean turns = is(t) || busy != null;
-        turns |= Check.LIMITED.equals(Hub.prefs(a).getString("way" + a.which(), ""));
-        if (!turns && Own.ready()) { go.run(); return; }
+    /** Runs "go", which loads a page of Logos in t, as soon as both screens have the same sign-in. */
+    static void load(PaneActivity.Tab t, Runnable go) {
+        if (Own.ready()) { go.run(); return; }
         waiting.add(new Object[]{t, go});
-        next();
-    }
-
-    /** The page in t is about to go to another address of its own accord. */
-    static void leaving(PaneActivity.Tab t) {
-        if (!is(t)) return;
-        if (busy == null) hold(t);
-        set(true);
     }
 
     static void next() {
-        while (Own.ready() && busy == null && !waiting.isEmpty()) {
+        while (Own.ready() && !waiting.isEmpty()) {
             Object[] job = waiting.poll();
-            PaneActivity.Tab t = (PaneActivity.Tab) job[0];
-            if (t.web == null) continue; // closed while it waited
-            set(is(t));
-            hold(t);
-            ((Runnable) job[1]).run();
+            if (((PaneActivity.Tab) job[0]).web != null) ((Runnable) job[1]).run(); // else closed while it waited
         }
     }
 
-    private static void hold(PaneActivity.Tab t) {
-        busy = t;
-        ui.removeCallbacks(late);
-        ui.postDelayed(late, 8000);
-    }
-
-    /** t has its page now, or will not get it. */
-    static void loaded(PaneActivity.Tab t) {
-        if (t == null || busy != t) return;
-        ui.removeCallbacks(late);
-        busy = null;
-        set(false);
-        next();
-    }
-
     /**
-     * Logos' page has links of its own to turn the limited view on and off. Returns what such a link has
-     * just chosen, or null. The choice is then kept for one screen, so the cookie goes.
+     * Logos' page has links of its own to turn the limited view on and off, and notes the choice in a cookie.
+     * Returns what such a link has just chosen, or null. The app remembers it for this screen, and the cookie goes.
      */
     static Boolean chosen() {
-        if (busy != null) return null;
         String all = CookieManager.getInstance().getCookie(Hub.HOST);
-        if (all == null || !all.contains(COOKIE + "=")) return null;
-        boolean on = all.contains(COOKIE + "=true");
-        set(false);
-        return on;
-    }
-
-    private static void set(boolean on) {
-        CookieManager.getInstance().setCookie(Hub.HOST, COOKIE + (on ? "=true; Path=/" : "=; Max-Age=0; Path=/"));
+        if (all == null || !all.contains(LINK + "=")) return null;
+        CookieManager.getInstance().setCookie(Hub.HOST, LINK + "=; Max-Age=0; Path=/");
+        return all.contains(LINK + "=true");
     }
 }

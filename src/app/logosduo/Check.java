@@ -15,7 +15,6 @@ import android.view.MotionEvent;
 import android.view.PixelCopy;
 import android.view.View;
 import android.webkit.WebView;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -124,11 +123,11 @@ final class Check {
         cover.setGravity(Gravity.BOTTOM);
         LinearLayout strip = new LinearLayout(a);
         strip.setGravity(Gravity.CENTER_VERTICAL);
-        strip.setBackgroundColor(0xFF1B2433);
+        strip.setBackgroundColor(Look.bar());
         strip.setPadding(dp(14), 0, dp(6), 0);
-        label = text("", 14, 0xFFF4F1EA);
+        label = text("", 14, Look.CREAM);
         strip.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-        strip.addView(button("Stop", () -> { finish(); a.backToTabs(); }));
+        strip.addView(button("Stop", this::stop));
         cover.addView(strip, new LinearLayout.LayoutParams(-1, dp(48)));
     }
 
@@ -139,6 +138,7 @@ final class Check {
     private void run() {
         if (a.checking) return;
         a.checking = true;
+        a.leave = this::stop;
         a.stage().addView(cover, new FrameLayout.LayoutParams(-1, -1));
         next();
     }
@@ -322,6 +322,8 @@ final class Check {
         next();
     }
 
+    private void stop() { finish(); a.backToTabs(); }
+
     private void finish() {
         if (over) return;
         over = true;
@@ -330,6 +332,7 @@ final class Check {
         if (t != null) a.endProbe(t);
         if (at >= 0 && at < steps.size() && steps.get(at).alone) Link.send("back");
         a.stage().removeView(cover);
+        a.leave = null;
     }
 
     // ------------------------------------------------------------ the result
@@ -342,11 +345,12 @@ final class Check {
         LinearLayout list = new LinearLayout(a);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(16), dp(10), dp(16), dp(16));
-        list.setBackgroundColor(0xFFFFFFFF);
+        list.setBackgroundColor(Look.page());
         ScrollView page = new ScrollView(a);
         page.setFillViewport(true);
         page.setClickable(true);
         page.addView(list);
+        Runnable shut = () -> { a.leave = null; a.stage().removeView(page); };
 
         boolean fine = steps.get(0).ok && steps.get(1).ok;
         String better = null, name = null;
@@ -356,16 +360,16 @@ final class Check {
             if (s.ok && !s.alone && !w.equals(now)) { better = w; name = s.name; break; }
         }
         list.addView(text(fine ? "Books open on the " + Hub.name(a.which()) + " screen"
-                : "Check of the " + Hub.name(a.which()) + " screen", 18, 0xFF1B2433));
+                : "Check of the " + Hub.name(a.which()) + " screen", 18, Look.text()));
 
         LinearLayout buttons = new LinearLayout(a);
         if (better != null) {
             final String use = better;
-            list.addView(text("This way worked: " + name.toLowerCase(Locale.US) + ".", 14, 0xFF1B2433));
-            buttons.addView(button("Use what worked", () -> { a.stage().removeView(page); a.useWay(use); }));
+            list.addView(text("This way worked: " + name.toLowerCase(Locale.US) + ".", 14, Look.text()));
+            buttons.addView(button("Use what worked", () -> { shut.run(); a.useWay(use); }));
         }
-        if (!now.isEmpty() && !"".equals(better)) buttons.addView(button("Back to the usual way", () -> { a.stage().removeView(page); a.useWay(""); }));
-        buttons.addView(button("Close", () -> a.stage().removeView(page)));
+        if (!now.isEmpty() && !"".equals(better)) buttons.addView(button("Back to the usual way", () -> { shut.run(); a.useWay(""); }));
+        buttons.addView(button("Close", shut));
         list.addView(buttons);
 
         for (int i = 0; i < steps.size(); i++) {
@@ -373,7 +377,7 @@ final class Check {
             if (s.result.isEmpty()) continue;
             LinearLayout row = new LinearLayout(a);
             row.setPadding(0, dp(4), 0, 0);
-            row.addView(text((s.ok ? "✓ " : "✗ ") + (i + 1) + ". " + s.name + "\n     " + s.result, 12, s.ok ? 0xFF1E6B34 : 0xFF9C1C1C),
+            row.addView(text((s.ok ? "✓ " : "✗ ") + (i + 1) + ". " + s.name + "\n     " + s.result, 12, s.ok ? Look.good() : Look.bad()),
                     new LinearLayout.LayoutParams(0, -2, 1));
             if (s.picture != null) {
                 ImageView v = new ImageView(a);
@@ -385,7 +389,8 @@ final class Check {
             }
             list.addView(row);
         }
-        list.addView(text(device() + "\nThis stays on your device. To get help, show someone a photo of this page.", 11, 0xFF4A5568));
+        list.addView(text(device() + "\nThis stays on your device. To get help, show someone a photo of this page.", 11, Look.soft()));
+        a.leave = shut;
         a.stage().addView(page, new FrameLayout.LayoutParams(-1, -1));
     }
 
@@ -409,11 +414,11 @@ final class Check {
         return v;
     }
 
-    private Button button(String s, Runnable r) {
-        Button b = new Button(a);
-        b.setText(s);
-        b.setAllCaps(false);
-        b.setOnClickListener(v -> r.run());
+    private TextView button(String s, Runnable r) {
+        TextView b = Look.pill(a, s, 0xFF46546E, Look.CREAM, r);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMargins(0, dp(6), dp(8), dp(6));
+        b.setLayoutParams(lp);
         return b;
     }
 

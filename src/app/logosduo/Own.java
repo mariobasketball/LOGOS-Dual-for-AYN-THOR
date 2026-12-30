@@ -12,6 +12,7 @@ import android.webkit.WebView;
 
 import org.chromium.support_lib_boundary.ProfileStoreBoundaryInterface;
 import org.chromium.support_lib_boundary.WebViewCookieManagerBoundaryInterface;
+import org.chromium.support_lib_boundary.WebViewProviderBoundaryInterface;
 import org.chromium.support_lib_boundary.WebViewProviderFactoryBoundaryInterface;
 import org.chromium.support_lib_boundary.WebkitToCompatConverterBoundaryInterface;
 import org.json.JSONArray;
@@ -55,7 +56,7 @@ final class Own {
 
     private static final Handler ui = new Handler(Looper.getMainLooper());
     private static WebViewProviderFactoryBoundaryInterface glue;
-    private static boolean tried, info;
+    private static boolean tried, info, first;
     private static int puts;          // how many changes the top screen has sent; the bottom one: how many it has made
     private static boolean settled;   // the bottom screen has had its first answer
     private static boolean waiting;
@@ -238,7 +239,7 @@ final class Own {
     }
 
     private static boolean skip(String name) {
-        return name.isEmpty() || name.matches(Blocker.TRACKING) || name.matches(LOCAL) || name.equals(Limited.COOKIE);
+        return name.isEmpty() || name.matches(Blocker.TRACKING) || name.matches(LOCAL) || name.equals(Limited.LINK);
     }
 
     /**
@@ -357,11 +358,23 @@ final class Own {
                     WebView.getWebViewClassLoader()).getDeclaredMethod("createWebViewProviderFactory").invoke(null));
             List<String> can = Arrays.asList(glue.getSupportedFeatures());
             info = can.contains("GET_COOKIE_INFO");
+            for (String c : can) if (c.startsWith("DOCUMENT_START_SCRIPT")) first = true;
             // Beta 1.4 kept the bottom screen's pages in a profile of the shared web viewer.
             if (!Duo.bottom && can.contains("MULTI_PROFILE"))
                 as(ProfileStoreBoundaryInterface.class, glue.getProfileStore()).deleteProfile("bottom");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             Log.w("LogosDuo", "web viewer extras: " + e);
+        }
+    }
+
+    /** Has every page of Logos in w run this before anything of its own. Older web viewers cannot; there it runs as the page starts. */
+    static void early(WebView w, String script) {
+        start();
+        if (!first) return;
+        try {
+            as(WebViewProviderBoundaryInterface.class, glue.createWebView(w)).addDocumentStartJavaScript(script, new String[]{Hub.HOST});
+        } catch (RuntimeException | LinkageError e) {
+            Log.w("LogosDuo", "first script: " + e);
         }
     }
 

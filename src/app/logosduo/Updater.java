@@ -71,7 +71,7 @@ final class Updater {
     }
 
     private static void offer(Activity a, JSONObject o) {
-        new AlertDialog.Builder(a)
+        new AlertDialog.Builder(a, Look.dialog())
                 .setTitle("Update to version " + o.optString("name"))
                 .setMessage(o.optString("notes") + "\n\nThe app closes for a moment while it updates. Your tabs and sign-in are kept.")
                 .setPositiveButton("Update", (d, w) -> begin(a, o, true))
@@ -110,7 +110,7 @@ final class Updater {
 
     /** Android lets an app open itself only if the user has turned this on. */
     private static void askReopen(Activity a, JSONObject o) {
-        new AlertDialog.Builder(a)
+        new AlertDialog.Builder(a, Look.dialog())
                 .setTitle("Reopen by itself after updates?")
                 .setMessage("Android needs your OK for this once. On the next page, find Logos Duo, turn on "
                         + "\"Display over other apps\", then go back.\n\nLogos Duo uses it only to open itself again after an update.")
@@ -180,7 +180,10 @@ final class Updater {
         return s.toString();
     }
 
-    private static void toast(Context c, String s) { Toast.makeText(c, s, Toast.LENGTH_LONG).show(); }
+    private static void toast(Context c, String s) {
+        if (c instanceof PaneActivity) ((PaneActivity) c).toast(s);
+        else Toast.makeText(c, s, Toast.LENGTH_LONG).show();
+    }
 
     /** Android reports here: it may want the user to confirm, or say why it refused. */
     public static final class Result extends BroadcastReceiver {

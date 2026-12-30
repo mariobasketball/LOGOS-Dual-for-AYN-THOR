@@ -119,6 +119,25 @@ final class Hub {
         arrange();
     }
 
+    /** Dark mode is one switch for both screens. */
+    static void setDark(Context c, boolean on) {
+        sendDark(on);
+        keepDark(c, on);
+    }
+
+    private static void keepDark(Context c, boolean on) {
+        prefs(c).edit().putBoolean("dark", on).apply();
+        boolean other = Look.dark != on;
+        Look.dark = on;
+        if (other && pane != null) pane.recolour();
+    }
+
+    private static void sendDark(boolean on) {
+        Bundle b = Link.say("dark");
+        b.putBoolean("on", on);
+        Link.send(b);
+    }
+
     private static void sendMode(int mode) {
         Bundle b = Link.say("mode");
         b.putInt("mode", mode);
@@ -320,6 +339,7 @@ final class Hub {
         if (Duo.bottom) Own.sync(false);
         else {
             sendMode(mode(Duo.app));
+            sendDark(prefs(Duo.app).getBoolean("dark", false));
             if (pane != null) sendNormal(pane.normal(), false);
         }
     }
@@ -355,6 +375,7 @@ final class Hub {
                 arrange();
                 return;
             case "mode": keepMode(Duo.app, b.getInt("mode")); return;
+            case "dark": keepDark(Duo.app, b.getBoolean("on")); return;
             case "lead":
                 if (leader == Duo.here() && (led > b.getLong("at") || (led == b.getLong("at") && Duo.bottom))) return; // touched later
                 leader = other(Duo.here());
